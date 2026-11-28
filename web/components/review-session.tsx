@@ -21,7 +21,7 @@ import { startRoundAction } from "@/app/actions";
 import { Ruby } from "@/components/ruby";
 import { say } from "@/lib/audio";
 import { config, type SessionConfig } from "@/lib/config";
-import { reinsertIndex } from "@/lib/domain/session";
+import { anotherRoundLabel, doneHeading, reinsertIndex } from "@/lib/domain/session";
 import { classifyError } from "@/lib/client/client-log";
 import { handleFailure } from "@/lib/client/failure";
 import {
@@ -598,15 +598,17 @@ function RoundDone({ today, alert }: { today: Today | null; alert: ReactNode }) 
       ) : (
         <>
           <p className="text-3xl font-semibold text-primary" data-testid="done-for-today">
-            ✓ Done for today
+            {doneHeading(status?.kind === "done" ? status.another : (status?.workload ?? null))}
           </p>
           {status?.kind === "done" && status.another ? (
-            <StartButton primary={false} label={`Another round (${status.another.due} due)`} />
+            <StartButton primary={false} label={anotherRoundLabel(status.another)} />
           ) : status?.kind === "start" ? (
-            <StartButton primary={false} label="Another round" />
+            <StartButton primary={false} label={anotherRoundLabel(status.workload)} />
           ) : null}
           {today.learnMore > 0 ? <LearnMoreButton n={today.learnMore} /> : null}
-          {today.newToday.introduced > 0 ? <NewToday {...today.newToday} /> : null}
+          {today.newToday.introduced > 0 ? (
+            <NewToday {...today.newToday} limitReached={today.learnMore > 0} />
+          ) : null}
           <Link href="/" className="text-primary underline underline-offset-4">
             Back to Today
           </Link>

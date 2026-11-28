@@ -3,11 +3,14 @@ import { config } from "../config";
 import { dayStart, nextDayStart } from "./day";
 import { State } from "./fsrs";
 import {
+  anotherRoundLabel,
   askedAgainCards,
   buildRound,
+  doneHeading,
   interleave,
   introducedSince,
   isFirstSight,
+  newTodayLabel,
   reinsertIndex,
   seededShuffle,
   siblingsToBury,
@@ -476,5 +479,28 @@ describe("seededShuffle", () => {
     expect(seededShuffle(xs, 42)).toEqual(a);
     expect(xs).toEqual([1, 2, 3, 4, 5, 6]);
     expect(seededShuffle([], 1)).toEqual([]);
+  });
+});
+
+describe("end-of-round wording", () => {
+  const W = { ...W0, due: 1, newAvailable: 5, roundCards: 6 };
+  it("headings: all caught up when nothing waits, else today's round done", () => {
+    expect(doneHeading(null)).toBe("✓ All caught up");
+    expect(doneHeading(W)).toBe("✓ Today's round done");
+  });
+  it("optional-round label lists reviews and new, singular and plural, skipping zeros", () => {
+    expect(anotherRoundLabel(W)).toBe("Optional: another round (1 review + 5 new)");
+    expect(anotherRoundLabel({ due: 3, newAvailable: 1 })).toBe(
+      "Optional: another round (3 reviews + 1 new)",
+    );
+    expect(anotherRoundLabel({ due: 2, newAvailable: 0 })).toBe(
+      "Optional: another round (2 reviews)",
+    );
+    expect(anotherRoundLabel({ due: 0, newAvailable: 4 })).toBe("Optional: another round (4 new)");
+    expect(anotherRoundLabel({ due: 0, newAvailable: 0 })).toBe("Optional: another round");
+  });
+  it("new-today drops the target unless the limit is reached", () => {
+    expect(newTodayLabel(25, 30, false)).toBe("25 new today");
+    expect(newTodayLabel(30, 30, true)).toBe("30 new today (daily limit)");
   });
 });

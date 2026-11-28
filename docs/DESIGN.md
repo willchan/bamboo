@@ -372,8 +372,8 @@ is inside learn-ahead); Good then graduates it. "Another round" disappears once 
 Until §10 #102 a Good went to a 10-minute step and every new card was shown twice an evening.
 
 **After a round**: the daily goal is met by one finished round, or by having nothing to do, and
-the screen says "✓ Done for today". If something is still waiting (due cards, or new cards under
-the cap), it also offers "Another round (N due)". Once the cap is used up and new phrases are
+the screen says "✓ Today's round done" ("✓ All caught up" when nothing is left). If something is still waiting (due cards, or new cards under
+the cap), it also offers "Optional: another round (N reviews + M new)". Once the cap is used up and new phrases are
 waiting, Today and the round's end also offer **Learn N more** (`Workload.learnMore`, N =
 min(`extraNewBatch`, waiting phrases)). It doesn't count toward the reminder's "something to do".
 
@@ -388,7 +388,7 @@ for new cards. Then, once a round is finished:
   today's `newPerDay`), due cards after them in what's left. The engine grants `keepGoing` only
   while `Workload.keepGoing` holds, so a stale request gives an ordinary round;
 - once today's target is reached, or the queue drops below the threshold (steady state, about 11
-  new phrases a day), it's "✓ Done for today" with "Another round (N due)" and Learn N more as
+  new phrases a day), it's "✓ Done for today" with "Optional: another round (N reviews + M new)" and Learn N more as
   before.
 
 The first round of the day stays an ordinary one (due cards first): it's the daily goal, and the

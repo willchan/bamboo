@@ -135,13 +135,15 @@ words; characters still help. He already talks to his household's **OpenClaw** a
 - A PWA installed on the iPhone home screen. **Today** shows what's due and a **Start** button.
 - A **round** is ~10 cards: due cards first, with new cards mixed in (up to 30 a day; §3,
   principle 5). After a round:
-  "✓ Done for today" (one round is the daily goal), plus an optional "Another round (N due)" if
-  more is waiting.
+  "✓ Today's round done" (one round is the daily goal), or "✓ All caught up" when nothing is
+  left. If more is waiting it adds "Optional: another round (1 review + 5 new)", which lists
+  only the non-zero parts.
 - **Keep going** (while there's a backlog: 30 or more phrases waiting, and today's 30 new cards
   not yet reached): after the first round, the end of a round starts the next one by itself, new
   cards first, until today's 30 are introduced; ✕ stops, and Today offers "Keep going (N new
-  left)". Once the backlog is gone it's "Another round" again. Today and the end of a round show
-  "N of 30 new today".
+  left)". Once the backlog is gone it's the optional round again. Today and the end of a round show
+  "N new today" ("N new today (daily limit)" once the limit of 30 is reached, since it's a
+  ceiling, not a quota).
 - **Learn 3 more**: once today's new cards are used up and new phrases are waiting, Today and the
   end of a round offer a button that starts a round with up to 3 more new cards (plus anything
   due), for today only; he can tap it again later. It's opt-in because each new card adds reviews

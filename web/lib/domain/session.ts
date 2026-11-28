@@ -177,7 +177,7 @@ export interface Workload {
   roundCards: number;
   /** "Learn N more": new cards a Learn-more round would add beyond the cap (0: don't offer it). */
   learnMore: number;
-  /** New cards first shown today, and the daily target (`newPerDay`): "19 of 30 new today". */
+  /** New cards first shown today, and the daily target (`newPerDay`): "25 new today". */
   newToday: { introduced: number; target: number };
   /**
    * Keep going (§4.4): a backlog of at least `keepGoingMinQueue` queued phrases and new cards
@@ -207,12 +207,33 @@ export type TodayStatus =
 
 /**
  * Today's state. The daily goal is met by one finished round, or by having nothing to do. After
- * that it's "✓ Done for today", plus "Another round (N due)" when something is still waiting.
+ * that it's "✓ Today's round done" (or "✓ All caught up" with nothing left), plus an optional round when something is still waiting.
  */
 export function todayStatus(finishedRoundToday: boolean, w: Workload): TodayStatus {
   const nothingToDo = w.roundCards === 0;
   if (!finishedRoundToday && !nothingToDo) return { kind: "start", workload: w };
   return { kind: "done", another: nothingToDo ? null : w };
+}
+
+/** "✓ All caught up" when nothing is waiting, else "✓ Today's round done" (extras are optional). */
+export function doneHeading(another: Workload | null): string {
+  return another ? "✓ Today's round done" : "✓ All caught up";
+}
+
+/** The optional-round button: what it holds, e.g. "Optional: another round (1 review + 5 new)". */
+export function anotherRoundLabel(w: Pick<Workload, "due" | "newAvailable">): string {
+  const parts = [
+    w.due > 0 ? `${w.due} ${w.due === 1 ? "review" : "reviews"}` : null,
+    w.newAvailable > 0 ? `${w.newAvailable} new` : null,
+  ].filter(Boolean);
+  return `Optional: another round${parts.length ? ` (${parts.join(" + ")})` : ""}`;
+}
+
+/** "25 new today"; the daily limit is mentioned only once reached: "30 new today (daily limit)". */
+export function newTodayLabel(introduced: number, target: number, limitReached: boolean): string {
+  return limitReached
+    ? `${Math.min(introduced, target)} new today (daily limit)`
+    : `${introduced} new today`;
 }
 
 /**

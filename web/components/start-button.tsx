@@ -1,6 +1,8 @@
 "use client";
 // Start (or Another round, or Learn N more): the tap also unlocks iOS speech, which needs a user gesture before
 // the first utterance (DESIGN §6 *Audio*).
+
+import { newTodayLabel } from "@/lib/domain/session";
 import { useFormStatus } from "react-dom";
 import { startRoundAction } from "@/app/actions";
 import { unlockAudio } from "@/lib/audio";
@@ -50,11 +52,19 @@ export function LearnMoreButton({ n }: { n: number }) {
   return <StartButton primary={false} learnMore label={`Learn ${n} more`} />;
 }
 
-/** "19 of 30 new today": progress against `newPerDay` (DESIGN §4.4). */
-export function NewToday({ introduced, target }: { introduced: number; target: number }) {
+/** "25 new today"; "(daily limit)" only once `newPerDay` is reached (DESIGN §4.4). */
+export function NewToday({
+  introduced,
+  target,
+  limitReached = false,
+}: {
+  introduced: number;
+  target: number;
+  limitReached?: boolean;
+}) {
   return (
     <p className="text-sm text-muted" data-testid="new-today">
-      {Math.min(introduced, target)} of {target} new today
+      {newTodayLabel(introduced, target, limitReached)}
     </p>
   );
 }
