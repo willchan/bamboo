@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { anotherRoundLabel, doneHeading } from "@/lib/domain/session";
 import Link from "next/link";
 import { signOut } from "@/auth";
 import { BambooMark } from "@/components/bamboo-mark";
@@ -25,7 +26,7 @@ const lastSeen = (ms: number, timeZone: string) =>
     timeZone,
   });
 
-// Today (DESIGN §6): "1 round · N due · M new" and Start, or "✓ Done for today".
+// Today (DESIGN §6): "1 round · N due · M new" and Start, or "✓ Today's round done" / "✓ All caught up".
 export default async function TodayPage() {
   return timed("page /", async () => {
     const user = await requireUser();
@@ -52,7 +53,7 @@ export default async function TodayPage() {
           ) : (
             <>
               <p className="text-2xl font-semibold text-primary" data-testid="done-for-today">
-                ✓ Done for today
+                {doneHeading(status.another)}
               </p>
               {status.another && keepGoing ? (
                 <StartButton
@@ -60,12 +61,7 @@ export default async function TodayPage() {
                   label={`Keep going (${newToday.target - newToday.introduced} new left)`}
                 />
               ) : status.another ? (
-                <StartButton
-                  primary={false}
-                  label={`Another round (${plural(status.another.due, "due", "due")}${
-                    status.another.newAvailable ? ` · ${status.another.newAvailable} new` : ""
-                  })`}
-                />
+                <StartButton primary={false} label={anotherRoundLabel(status.another)} />
               ) : queueSize === 0 ? (
                 <p className="text-sm text-muted">
                   Nothing waiting.{" "}
@@ -77,7 +73,9 @@ export default async function TodayPage() {
             </>
           )}
           {learnMore > 0 ? <LearnMoreButton n={learnMore} /> : null}
-          {newToday.introduced > 0 || keepGoing ? <NewToday {...newToday} /> : null}
+          {newToday.introduced > 0 || keepGoing ? (
+            <NewToday {...newToday} limitReached={learnMore > 0} />
+          ) : null}
           {worker.kind === "offline" ? (
             <p className="text-sm text-muted" data-testid="worker-offline">
               ⏳ {plural(worker.waiting, "question")} waiting for the Mac worker (

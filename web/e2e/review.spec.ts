@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// PLAN M2: add a phrase → Start → reveal → Good → Done for today, at a phone viewport.
+// PLAN M2: add a phrase → Start → reveal → Good → Today's round done, at a phone viewport.
 test("add a phrase, review it, done for today", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("done-for-today")).toBeVisible(); // empty: nothing to do
@@ -68,7 +68,7 @@ test("grading moves on at once and a failed save is retried", async ({ page }) =
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: /^Another round/ }).click();
+  await page.getByRole("button", { name: /^Optional: another round/ }).click();
   const progress = page.getByTestId("progress");
   for (const i of [1, 2]) {
     await expect(progress).toHaveText(`${i} / 2`);
@@ -84,8 +84,8 @@ test("grading moves on at once and a failed save is retried", async ({ page }) =
 
   // Every grade landed: Good graduates a new card, so nothing is due and 3 of 5 are introduced.
   await page.getByRole("link", { name: "Back to Today" }).click();
-  await expect(page.getByTestId("new-today")).toHaveText("3 of 5 new today");
-  await expect(page.getByRole("button", { name: /^Another round/ })).toHaveCount(0);
+  await expect(page.getByTestId("new-today")).toHaveText("3 new today");
+  await expect(page.getByRole("button", { name: /^Optional: another round/ })).toHaveCount(0);
 });
 
 // Will's iPhone feedback: a Listen card's front is just the audio (no "you heard" hint, no "Tap
@@ -131,7 +131,7 @@ test("Learn more adds new cards past the cap; a Listen card's hint is on the bac
     await expect(page.getByTestId("saved")).toBeVisible();
   }
   await page.goto("/");
-  await page.getByRole("button", { name: /^Another round/ }).click();
+  await page.getByRole("button", { name: /^Optional: another round/ }).click();
   const filler = page.getByTestId("progress");
   await expect(filler).toHaveText(/^1 \/ \d+$/);
   const fillerTotal = Number((await filler.textContent())!.split("/")[1]);

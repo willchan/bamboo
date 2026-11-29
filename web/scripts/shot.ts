@@ -105,7 +105,7 @@ async function open(page: Page, p: string) {
     return showAnswer(page, timeout);
   }
   await page.goto(new URL("/", baseUrl).href, { waitUntil: "load", timeout });
-  await page.getByRole("button", { name: /^(Start|Another round)/ }).click();
+  await page.getByRole("button", { name: /^(Start|Optional: another round)/ }).click();
   await page.waitForURL(/\/review\//, { timeout });
   await page.getByTestId("card-front").waitFor({ timeout });
   if (p === "/review/start") return;
