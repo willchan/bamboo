@@ -302,7 +302,7 @@ digits removed, letters lowercased. `阿姨，您是说…吗？` → `阿姨您
 - Computed for the phrase (stored) **and** each example: since `extract_turn.v8` an example
   stores its own merged reading (§5.5.3b, §10 #107); one without (older, hand-typed, not yet
   read by Gemini) is computed at read time. Either way it inherits its phrase's settled reading
-  (`examplePinyin`, §5.5.3, §10 #106). `repinyin` refreshes stored example readings as it does
+  (`examplePinyin`, §5.5.3, §10 #106, #112). `repinyin` refreshes stored example readings as it does
   the phrase's, keeping the referee's still-valid choices (`storedExample`).
   Recomputed whenever hanzi changes. If an override exists and the new hanzi differs, the
   override is dropped and the UI says so. Overrides store only the changed syllables (`null`
@@ -1323,11 +1323,14 @@ computed reading and valid readings (`pinyinSlots` in `web/lib/domain/pinyin.ts`
   referee runs), a new phrase with no usable reading (Ollama fallback, a promoted sentence, a
   misaligned reading), a hand-added phrase, and an edit that changes the hanzi. Existing phrases
   an extraction merges into keep their pinyin (H6's re-run refreshes it).
-- **Examples inherit the phrase's reading** (§10 #106). Wherever the phrase's hanzi appears in
-  an example (every occurrence), each syllable the merge or Will's override settled for the
-  phrase (its displayed reading differs from its computed one) replaces the example's syllable,
-  so the card never shows 倒过来 as dào guò lái and its example as dǎo. Syllables nothing settled
-  keep the example's own reading (不 → bú in 不对), and so does the rest of the sentence.
+- **Examples inherit the phrase's reading** (§10 #106, #112). Wherever the phrase's hanzi appears
+  in an example (every occurrence), the phrase's displayed syllables replace the example's, so
+  the card never shows 倒过来 as dào guò lái and its example as dǎo. For a multi-character phrase
+  that is every syllable, including ones the phrase kept from the dictionary while the example's
+  own merge chose another reading (#112); for a single character, which may belong to another
+  word in the sentence, only the syllables the merge or Will's override settled (displayed ≠
+  computed). 一/不 keep the sentence's sandhi unless settled (不 → bú in 不对), and the rest of the
+  sentence keeps its own reading.
 - **Examples are merged too** (`extract_turn.v8`, §10 #107). Gemini returns each example's
   reading with its hanzi, and the engine merges it per syllable exactly like the phrase's
   (`settleExample`, the same shared rules): agree → accept; not a valid reading → computed;
@@ -2233,6 +2236,7 @@ bamboo/
 | 110 | Idle Mac-side polling is made cheap, because Vercel's free Fluid Active CPU (4 h/month, shared by Will's projects) was at 3h41m and projects pause when it runs out. (1) The worker's idle wait doubles from `pollIntervalSeconds` (15 s) to `worker.idleMaxSeconds` (90 s) after each empty claim and resets on a job or an error. (2) `claimJob` first runs one `exists` query over both job tables (queued, or leased and expired) and returns 204 when nothing is claimable, instead of the sweep plus up to 3 selects. (3) `bamboo-tools replies` keeps its 5-minute cron but skips the engine unless an import with a reply target was uploaded in the last `tools.automation.replies.pendingMinutes` (30), or `safetyPollMinutes` (60) passed since the last poll. No schema change, no cron change, nothing for `agent-install` to re-register | By Vercel's route breakdown `GET /api/agent/notifications` led (147 requests in about 12 h, matching the 5-minute cron; heartbeat 74) and `POST /api/jobs/claim` ran ~5,760 times a day, nearly all empty at 5 database calls each. The notifications query was already one call on a small table, so the saving there is the number of calls, not their cost. Worst-case added latency: a new import's first job waits up to 90 s; its Discord reply is unchanged while pending, up to an hour late only for an import this Mac didn't upload. Idle claims go from ~5,760/day × 5 queries to ~960/day × 1; idle notifications from 288/day to ~24/day |
 | 110 | A ⋯ menu on every review card: **Edit phrase** (same tab, back to the round) and **Not useful** at any time, logged `via: "review"`; first-sight Not useful / Already know stay (amends #8) | Will's iPhone feedback (Nov 2026): a card that turned out not to be worth keeping after a few reviews could only be dropped from Phrases, outside the round, and a wrong translation couldn't be fixed from the card. A separate `via` keeps Stats' Not useful rate a first-sight ranking measure. A new tab would open Safari from the installed PWA, so Edit navigates in place; nothing is lost because pending saves drain first and the round resumes from the server |
 | 111 | **Approved (Will, 2026-11-25); details settled by T1 (same day); built in T2:** neural TTS (Azure AI Speech, `zh-CN`) replaces Web Speech as the primary audio, from SSML that pins readings to the displayed pinyin; clips are made by the engine, stored in Turso by content key, with Web Speech as the fallback. Voice `zh-CN-XiaoyiNeural`, every syllable pinned to the displayed reading, slow replay by `playbackRate` (§6.1; PLAN-done › T1, PLAN › T2) | The device voice is given only hanzi and chooses polyphone readings itself, so audio can contradict the card (长了 spoken cháng); Web Speech can't take a reading. A homophone respelling table was rejected as a context rule in disguise that can't cover every reading. Azure's `zh-CN` `sapi` phonemes are pinyin with tone digits; the cost fits the free tier. T1 listening: pinned clips said the displayed reading and sounded natural; polyphone-only was equally good, so the simpler every-syllable rule won |
+| 112 | Inside a multi-character phrase's span, an example takes the phrase's whole displayed reading, not only the syllables the merge or override settled; a single-character phrase keeps #106's settled-only rule, and 一/不 keep the sentence's sandhi unless settled (`examplePinyin`, §5.5.3). Display-only, no schema change | #107 merges each example on its own, so a polyphone the phrase kept from the dictionary (吐 tǔ) could come out differently in the example (tù) when its own merge chose the other valid reading, and the card read two ways. A multi-character phrase is one word wherever it appears, so its reading is the card's; a single character may belong to another word in the sentence. If the phrase's reading is the wrong one, Will's override now fixes both |
 
 ## Appendix A — Synthetic fixtures
 
