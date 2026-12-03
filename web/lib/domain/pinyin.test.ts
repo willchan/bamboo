@@ -168,6 +168,29 @@ describe("examplePinyin", () => {
     expect(pinyinText(examplePinyin("不对", "不", computePinyin("不")))).toBe("bú duì");
   });
 
+  it("gives a multi-character phrase's reading to its span even where the example merged its own", () => {
+    // Synthetic: the phrase kept the dictionary's tǔ, the example's own merge chose tù. The card
+    // must read one way: inside the phrase's span the phrase's displayed reading wins.
+    const stored = {
+      hanzi: "吐奶巾湿了。",
+      pinyin: [
+        ["吐", "tù"],
+        ["奶", "nǎi"],
+        ["巾", "jīn"],
+        ["湿", "shī"],
+        ["了", "le"],
+        ["。", null],
+      ] as PinyinPairs,
+    };
+    expect(pinyinText(examplePinyin(stored, "吐奶巾", computePinyin("吐奶巾")))).toBe(
+      "tǔ nǎi jīn shī le",
+    );
+    // 一/不 keep the sentence's sandhi even inside a multi-character phrase's span.
+    expect(pinyinText(examplePinyin("不要不对", "不对", computePinyin("不对")))).toBe(
+      "bú yào bú duì",
+    );
+  });
+
   it("stays fully computed when the example doesn't contain the hanzi", () => {
     expect(examplePinyin("别动", phrase, merged)).toEqual(computePinyin("别动"));
     expect(examplePinyin("别动", "", [])).toEqual(computePinyin("别动"));

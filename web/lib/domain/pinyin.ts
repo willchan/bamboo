@@ -48,10 +48,10 @@ export function displayPinyin(computed: PinyinPairs, override: PinyinPairs | nul
 /**
  * An example sentence's pinyin (DESIGN §5.5.3, §10 #106, #107): its stored, merged reading when it
  * has one that lines up with its hanzi (since extract_turn.v8), else computed; then, wherever the
- * phrase's hanzi appears in it, the syllables the merge or Will's override settled for the phrase
- * (`shown`, its displayed pinyin) replace the example's. A syllable nothing settled for the phrase
- * keeps the sentence's own reading (一/不 sandhi, or its own merge). Examples without the hanzi
- * keep theirs.
+ * phrase's hanzi appears in it, the phrase's displayed reading (`shown`) replaces the example's:
+ * every syllable for a multi-character phrase (#112), only the settled ones (merge or override)
+ * for a single character. 一/不 keep the sentence's sandhi unless settled. Examples without the
+ * hanzi keep theirs.
  */
 export function examplePinyin(
   example: string | Pick<PhraseExample, "hanzi" | "pinyin">,
@@ -66,7 +66,17 @@ export function examplePinyin(
       : computed;
   const own = computePinyin(hanzi);
   if (own.length === 0 || !sameChars(own, shown)) return out;
-  const settled = shown.map(([, s], i) => (s !== own[i]?.[1] ? s : undefined));
+  // A multi-character phrase is one word, so inside its span the phrase's whole displayed reading
+  // wins, even where the example's own merge chose another reading (§10 #112). A single character
+  // may be part of another word, so only what the merge or override settled carries over. 一/不
+  // keep the sentence's sandhi unless settled.
+  const word = own.filter(([, s]) => s !== null).length > 1;
+  const settled = shown.map(([c, s], i) =>
+    s !== own[i]?.[1] ||
+    (word && s !== null && !(sharedConfig.pinyin.sandhiChars as readonly string[]).includes(c))
+      ? s
+      : undefined,
+  );
   const chars = out.map(([c]) => c);
   for (let i = 0; i + own.length <= chars.length; i++) {
     if (!own.every(([c], j) => chars[i + j] === c)) continue;
