@@ -62,10 +62,12 @@ for `docs/PLAN-done.md` (finished milestones).
   call the API. Domain rules (validation of LLM output, dedupe, ranking, scheduling, the reminder
   decision, pinyin) are pure, tested functions in `web/lib/domain/`, or in `shared/` when the Mac
   side needs them too.
-- **Stored pinyin is always a valid dictionary reading; Gemini only chooses among those
-  readings.** Pinyin is computed (pinyin-pro, large dictionary) and merged per syllable with
-  Gemini's: a reading that isn't valid for the character loses to the computed one, a real
-  dispute goes to a referee call limited to valid readings plus the neutral tone, and Will's
+- **Stored pinyin is always a valid dictionary reading or its neutral tone, chosen by the
+  referee; Gemini only chooses among those readings.** Pinyin is computed (pinyin-pro, large
+  dictionary) and merged per syllable with Gemini's: a reading that is neither valid for the
+  character nor a valid reading's neutral tone loses to the computed one, a real dispute (a
+  neutral tone the dictionary doesn't list included) goes to a referee call limited to valid
+  readings plus their neutral tones, and Will's
   override wins (DESIGN §5.5.3). No context-rule heuristics (H1 removed the 得/长 rules; H4 added
   the merge, `shared/src/pinyin-merge.ts`). Extracted items' hanzi must appear verbatim in the source
   turn, or they are dropped; a card-back breakdown must match its phrase's hanzi exactly. A
