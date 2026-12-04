@@ -133,6 +133,19 @@ describe("pending saves", () => {
     expect(s.m.size).toBe(0);
   });
 
+  it("keeps an Undo, and drops one without its grade's id", () => {
+    const s = memoryStore();
+    const undo: PendingSave = {
+      kind: "undo",
+      id: "u1",
+      roundId: "round1",
+      cardId: "c1",
+      reviewId: "r1",
+    };
+    s.setItem("bamboo.pendingSaves.v1", JSON.stringify([undo, { ...undo, reviewId: undefined }]));
+    expect(listPending(s)).toEqual([undo]);
+  });
+
   it("survives junk and blocked storage", () => {
     const s = memoryStore();
     s.setItem("bamboo.pendingSaves.v1", "not json");

@@ -25,8 +25,10 @@ import {
   gradeCard,
   markNotUseful,
   startRound,
+  undoGrade,
   type GradeResult,
   type Today,
+  type UndoResult,
 } from "@/lib/repo/review";
 import { neuralEnabled, warmRound } from "@/lib/repo/tts";
 import { timed } from "@/lib/timing";
@@ -83,6 +85,18 @@ export async function gradeAction(input: {
       },
       serverClock(),
     );
+  });
+}
+
+/** Undo (DESIGN §4.4): take back the round's latest grade. */
+export async function undoGradeAction(input: {
+  roundId: string;
+  reviewId: string;
+}): Promise<UndoResult> {
+  return timed("action undoGrade", async () => {
+    await requireUser();
+    if (!REVIEW_ID.test(input.reviewId)) return "refused";
+    return undoGrade(getDb(), input, serverClock());
   });
 }
 

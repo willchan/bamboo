@@ -190,7 +190,35 @@ export const round = sqliteTable("round", {
 
 export type Round = typeof round.$inferSelect;
 
-/** Append-only. `fsrs_log` is the ts-fsrs review log (the card as it was before this review). */
+/**
+ * What an Undo (DESIGN §4.4) puts back: the card's scheduling columns, its siblings' burial, the
+ * phrase's status if this grade introduced it, and the events the grade wrote (deleted on undo).
+ */
+export interface ReviewUndo {
+  card: Pick<
+    Card,
+    | "due"
+    | "stability"
+    | "stabilityFast"
+    | "difficulty"
+    | "scheduledDays"
+    | "learningSteps"
+    | "reps"
+    | "lapses"
+    | "state"
+    | "scheduleStatus"
+    | "lastReview"
+  >;
+  siblings: { id: string; buriedUntil: number | null }[];
+  phrase: { status: Phrase["status"]; introducedAt: number | null; updatedAt: number } | null;
+  eventIds: string[];
+}
+
+/**
+ * Append-only, except that Undo (DESIGN §4.4) deletes a round's latest grade. `fsrs_log` is the
+ * ts-fsrs review log (the card as it was before this review); `undo` is what Undo restores (null
+ * on rows from before Undo, which can't be undone).
+ */
 export const reviewLog = sqliteTable(
   "review_log",
   {
@@ -206,6 +234,7 @@ export const reviewLog = sqliteTable(
     reviewedAt: integer("reviewed_at").notNull(),
     durationMs: integer("duration_ms"),
     fsrsLog: text("fsrs_log", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    undo: text("undo", { mode: "json" }).$type<ReviewUndo>(),
   },
   (t) => [
     index("review_log_reviewed_at_idx").on(t.reviewedAt),

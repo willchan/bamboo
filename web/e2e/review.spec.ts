@@ -302,3 +302,63 @@ test("the ⋯ menu edits a card and comes back, or drops it", async ({ page }) =
   await page.goto("/");
   await expect(page.getByRole("button", { name: /^Learn \d+ more/ })).toHaveCount(0);
 });
+
+// Will's iPhone feedback: a wrong tap on a grade. ↶ Undo (DESIGN §4.4) goes back to that card's
+// answer to grade it again, also from the round's done screen, which reopens the round; the server
+// agrees after a reload. Runs after the test above (today's cap is used up: Learn 2 more).
+test("↶ Undo takes back the last grade, even the one that finished the round", async ({ page }) => {
+  for (const [hanzi, english] of [
+    ["穿袜子。", "Put on your socks."],
+    ["关灯了。", "Lights off."],
+  ] as const) {
+    await page.goto("/phrases/new");
+    await page.getByRole("radio", { name: "sentence" }).check({ force: true });
+    await page.getByLabel("Chinese", { exact: true }).fill(hanzi);
+    await page.getByLabel("English intent", { exact: true }).fill(english);
+    await page.getByRole("button", { name: "Add phrase" }).click();
+    await expect(page.getByTestId("saved")).toBeVisible();
+  }
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Learn 2 more" }).click();
+  const progress = page.getByTestId("progress");
+  const front = page.getByTestId("card-front");
+  const undo = page.getByRole("button", { name: "Undo last answer" });
+  const showAndGrade = async (grade: RegExp) => {
+    await expect(async () => {
+      await page.getByRole("button", { name: "Show", exact: true }).click();
+      await expect(page.getByRole("button", { name: grade })).toBeVisible({ timeout: 300 });
+    }).toPass();
+    await page.getByRole("button", { name: grade }).click();
+  };
+
+  await expect(progress).toHaveText("1 / 2");
+  await expect(undo).toHaveCount(0); // nothing graded yet
+  const first = (await front.textContent())!;
+  await showAndGrade(/^Easy/); // the wrong button
+  await expect(progress).toHaveText("2 / 2");
+
+  await undo.click();
+  await expect(progress).toHaveText("1 / 2");
+  await expect(front).toHaveText(first);
+  await expect(page.getByTestId("card-back")).toBeVisible(); // straight back to the answer
+  await expect(undo).toHaveCount(0); // one step back
+  await page.getByRole("button", { name: /^Good/ }).click();
+  await expect(progress).toHaveText("2 / 2");
+  const second = (await front.textContent())!;
+  await showAndGrade(/^Good/);
+  await expect(page.getByTestId("done-for-today")).toBeVisible();
+
+  // From the done screen: the round reopens at its last card.
+  await undo.click();
+  await expect(progress).toHaveText("2 / 2");
+  await expect(front).toHaveText(second);
+
+  // The server has it too: a reload resumes at that card, not at the done screen.
+  await expect(async () => {
+    await page.reload();
+    await expect(front).toHaveText(second, { timeout: 1000 });
+  }).toPass();
+  await showAndGrade(/^Good/);
+  await expect(page.getByTestId("done-for-today")).toBeVisible();
+});
