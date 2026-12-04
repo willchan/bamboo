@@ -242,6 +242,46 @@ describe("hand-added and edited phrases", () => {
   });
 });
 
+describe("a released pinyin job (Gemini unavailable)", () => {
+  const release = (j: { job_id: string; attempt: number }, status: "released" | "failed") =>
+    completeJob(
+      db,
+      { job_id: j.job_id, attempt: j.attempt, status, error: "gemini: HTTP 503" },
+      T0,
+    );
+
+  it("goes back to queued without using up an attempt, however often", async () => {
+    await extract("我得走了。", [item({ pinyin: ["wo3", "dei3", "zou3", "le5"] })]);
+    for (let i = 0; i < 5; i++) {
+      const j = await claimPinyin();
+      expect(j.attempt).toBe(1);
+      expect(await release(j, "released")).toEqual({ ok: true, jobStatus: "queued" });
+    }
+    const [row] = await db.select().from(pinyinJob);
+    expect(row).toMatchObject({ status: "queued", attempt: 0, error: "gemini: HTTP 503" });
+  });
+
+  it("a real failure still counts, and fails the job after maxAttempts", async () => {
+    await extract("我得走了。", [item({ pinyin: ["wo3", "dei3", "zou3", "le5"] })]);
+    let last = "";
+    for (let i = 0; i < 3; i++) {
+      const j = await claimPinyin();
+      const r = await release(j, "failed");
+      last = r.ok ? r.jobStatus : "error";
+    }
+    expect(last).toBe("failed");
+  });
+
+  it("a stale released call changes nothing", async () => {
+    await extract("我得走了。", [item({ pinyin: ["wo3", "dei3", "zou3", "le5"] })]);
+    const j = await claimPinyin();
+    expect(await release({ ...j, attempt: j.attempt + 1 }, "released")).toEqual({
+      ok: false,
+      error: "stale_attempt",
+    });
+  });
+});
+
 describe("Stats", () => {
   it("counts disagreements by how they were settled", async () => {
     await extract("我得走了。长高了。", [
