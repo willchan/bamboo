@@ -314,9 +314,10 @@ digits removed, letters lowercased. `阿姨，您是说…吗？` → `阿姨您
   elsewhere); the editor accepts tone marks or numbers (`dei3` → `děi`, `de5` → `de`).
 - Display (§6): ruby text above each hanzi, using the override where present.
 - Gemini's pinyin is **never stored as such**: since H4 the stored reading is the computed one
-  merged per syllable with Gemini's, choosing only among valid dictionary readings, with a
-  referee for real disputes (§5.5.3b). `repinyin` keeps the referee's choices while they are still
-  valid readings (`storedPinyin`), so stored pinyin stays a valid dictionary reading.
+  merged per syllable with Gemini's, choosing only among valid dictionary readings and their
+  neutral tones, with a referee for real disputes (§5.5.3b). `repinyin` keeps the referee's
+  choices while they are still options (`storedPinyin`), so stored pinyin stays a valid dictionary
+  reading or its neutral tone, chosen by the referee.
 
 ### 4.3 Scheduling (FSRS)
 
@@ -1085,7 +1086,7 @@ that fails `ExtractTurnResult` (422), or a lease that runs out uses it up. Below
 repair turn happens inside one attempt. The worker should send `latency_ms` and `repaired` with
 each result for the `extraction` event.
 
-**Released attempts (`pinyin` jobs, §10 #115).** A `pinyin` attempt that got no answer because
+**Released attempts (`pinyin` jobs, §10 #116).** A `pinyin` attempt that got no answer because
 Gemini was unavailable (503, timeout, network error, rate limit, daily quota, or the worker's own
 "Gemini is resting") is reported `status: "released"` (`CompleteRequest`), not `failed`: the
 engine puts the job back to `queued` with `attempt` decremented, so it doesn't count toward
@@ -1329,19 +1330,20 @@ synthetic sentences.
 **(b) Merged** (H4). v4 returns Gemini's pinyin. Per syllable:
 
 1. computed and Gemini's agree → accept;
-2. Gemini's syllable isn't a valid reading of that character (pinyin-pro `multiple: true`) → the
-   computed reading wins, with no extra call;
-3. both are valid readings → a **referee** decides: one small Gemini call per phrase (a versioned
-   prompt, run by the worker), which must choose among that character's valid readings plus the
-   neutral tone; anything else is rejected and the computed reading stays;
+2. Gemini's syllable is neither a valid reading of that character (pinyin-pro `multiple: true`)
+   nor the neutral tone of one → the computed reading wins, with no extra call;
+3. both are valid readings, Gemini's possibly a valid reading's neutral tone the dictionary
+   doesn't list (厉害 lì hai, §10 #115) → a **referee** decides: one small Gemini call per phrase
+   (a versioned prompt, run by the worker), which must choose among that character's valid
+   readings plus their neutral tones; anything else is rejected and the computed reading stays;
 4. Will's override wins over everything (§4.2).
 
 Phrases Will adds or edits by hand get the same pass: the engine queues a small `pinyin` job for
 the worker (Gemini's reading of the phrase, then the referee if needed). Until it runs, the phrase
 shows the dictionary reading. The phrase stores which source won for each disputed syllable
 (`pinyin_sources`); each disagreement and its outcome is logged as a `pinyin_disagreement` event,
-and Stats shows the counts. **Stored pinyin is always a valid dictionary reading; Gemini only
-chooses among those readings.**
+and Stats shows the counts. **Stored pinyin is always a valid dictionary reading or its neutral
+tone, chosen by the referee; Gemini only chooses among those readings.**
 
 **Built (H4):** the rules are pure and shared (`shared/src/pinyin-merge.ts`: `mergeReading`,
 `disputedSlots`, `refereeOptions`, `applySources`); the engine supplies each character's
@@ -1351,17 +1353,23 @@ computed reading and valid readings (`pinyinSlots` in `web/lib/domain/pinyin.ts`
 - Gemini's syllables must line up one per hanzi (punctuation, digits and Latin skipped), each one
   plain syllable (tone numbers are converted); otherwise the reading is ignored
   (`pinyin_misaligned` on the `extraction` event) and the phrase gets a pinyin job.
-- Rule 2 is literal: Gemini's neutral tone counts as valid only if pinyin-pro lists it (了 le
-  yes, 子 zi no), so a neutral tone the dictionary doesn't know keeps the computed reading without
-  a call. The referee's options do add each valid reading's neutral tone.
+- Rule 2 admits neutral tones (§10 #115): Gemini's syllable is worth a dispute when it is a
+  valid reading or the neutral tone of one, whether or not pinyin-pro lists that neutral tone
+  (了 le is listed; 害 hai in 厉害, 西 xi in 东西, 诉 su in 告诉, 楚 chu in 清楚 are not). The
+  referee then decides between the two (its options are the valid readings plus their neutral
+  tones, as before), so 东西 dōngxī "east and west" can still keep the full tone. A non-neutral
+  reading the dictionary doesn't list, or the neutral tone of a syllable the character can't
+  read, still loses to the computed one with no call. The same test (`refereeOptions`) decides
+  disputes and which stored choices `repinyin` keeps, for phrases and examples alike.
 - On 一 and 不, Gemini's citation tone agrees with the computed sandhi tone (`sandhiChars`).
 - A dispute shows the computed reading (`rule: pending`) until its pinyin job's referee answers;
   an answer outside the options, or none, is `rejected`.
 - Will's override stays on top at display time (`displayPinyin`); an edit's override is relative
   to the stored, merged reading. A pinyin job's answer is ignored if the phrase's hanzi changed
   since it was queued.
-- `repinyin` (the build step) keeps a referee's choice while the character and the choice are
-  still valid (`storedPinyin`).
+- `repinyin` (the build step) keeps a referee's choice while the character is unchanged and the
+  choice is still one of its options, a valid reading or its neutral tone (`storedPinyin`,
+  `storedExample`).
 - Pinyin jobs are queued for: a new phrase with a dispute (carrying Gemini's reading, so only the
   referee runs), a new phrase with no usable reading (Ollama fallback, a promoted sentence, a
   misaligned reading), a hand-added phrase, and an edit that changes the hanzi. Existing phrases
@@ -2290,7 +2298,8 @@ bamboo/
 | 112 | Inside a multi-character phrase's span, an example takes the phrase's whole displayed reading, not only the syllables the merge or override settled; a single-character phrase keeps #106's settled-only rule, and 一/不 keep the sentence's sandhi unless settled (`examplePinyin`, §5.5.3). Display-only, no schema change | #107 merges each example on its own, so a polyphone the phrase kept from the dictionary (吐 tǔ) could come out differently in the example (tù) when its own merge chose the other valid reading, and the card read two ways. A multi-character phrase is one word wherever it appears, so its reading is the card's; a single character may belong to another word in the sentence. If the phrase's reading is the wrong one, Will's override now fixes both |
 | 113 | **Practice**: when no ordinary round is left, a round of up to 10 known (Review) cards not graded today, weakest first (furthest through their interval, then lapses); its grades don't reschedule, except Again, which makes the card due tomorrow; it doesn't count as the day's round (goal, Stats, reminder) | Will, on an "All caught up" evening with time to spare, had nothing to do: Another round needs due cards and Learn more needs queued phrases. Of three options he chose this one over reviewing ahead (FSRS early reviews: each counts for less, and they empty the next days' rounds, working against the one-round habit and the reminder) and an unrecorded drill (loses the signal that a card is forgotten). Grades go to `review_log` as `source: 'practice'` so nothing that reads FSRS history mistakes them for scheduled reviews. Interval fraction instead of computed retrievability: it needs no FSRS-version-specific curve and ranks the same way |
 | 114 | **Undo** the round's latest grade, one step, from a visible ↶ in the review header (and the done screen, which reopens the round); the grade's `review_log` row and events are deleted and its snapshot restored, rather than appending a correcting row | Will's iPhone feedback (Dec 2026): a wrong tap on a grade couldn't be fixed. A visible control, not the ⋯ menu (his call). Deleting keeps every reader of `review_log` (Stats, today's introductions, a round's resume, FSRS history) right with no new filter; a mistaken tap isn't a review worth keeping. The snapshot is stored with the grade, so undo doesn't depend on replaying FSRS. Amends #24/#77's "append-only" for this one case |
-| 115 | A `pinyin` attempt that fails because Gemini is unavailable isn't an attempt: the worker reports `released` (new `CompleteRequest` status) and the engine requeues it with `attempt - 1` | 25 of 422 pinyin jobs ended `failed` after 3 attempts, all from 503s, timeouts or the daily quota, so their phrases kept the dictionary reading for good (e.g. a structural 得 as dé). Gemini being down says nothing about the job. Counting stays for real failures (invalid result, refusal, lease expiry) so a bad job still ends. Expand-compatible: an old worker keeps sending `failed`; the engine deploys first. A data migration requeues the existing transient failures. Extract jobs unchanged (they fall back to Ollama). The 2026-12-04 "daily quota used up" right after a timeout was not a bug: the limiter counts every request sent, retries and timeouts included, against the free key's 20 a day; only Google's per-day 429 or that count sets the state. | Not adding a retry cap for releases: Gemini's rest (10 min) and the quota wait already pace claims |
+| 115 | Rule 2 admits neutral tones: Gemini's syllable that is the neutral tone of a valid reading is a dispute for the referee even when pinyin-pro doesn't list it (`refereeOptions` is the validity test, in `disputedSlots`, `mergeReading` and `applySources`); a non-neutral unlisted reading still loses with no call. Stored pinyin is a valid dictionary reading or its neutral tone, chosen by the referee (amends §5.5.3's "Rule 2 is literal") | pinyin-pro's `multiple: true` lists only the full tone for many everyday words' second syllable (害 in 厉害, 西 in 东西, 诉 in 告诉, 楚 in 清楚, 方 in 地方), so Gemini's correct lì hai was rejected without a call and the card read lì hài. The referee's options already included the neutral tones; only rule 2 blocked it. A blanket "neutral always wins" was rejected: 东西 dōngxī (east and west) and other full-tone readings need context, which the referee has. Cost: a referee call for each such word, within the job's existing two requests. Existing stored readings change only when a pinyin job runs for them; no backfill |
+| 116 | A `pinyin` attempt that fails because Gemini is unavailable isn't an attempt: the worker reports `released` (new `CompleteRequest` status) and the engine requeues it with `attempt - 1` | 25 of 422 pinyin jobs ended `failed` after 3 attempts, all from 503s, timeouts or the daily quota, so their phrases kept the dictionary reading for good (e.g. a structural 得 as dé). Gemini being down says nothing about the job. Counting stays for real failures (invalid result, refusal, lease expiry) so a bad job still ends. Expand-compatible: an old worker keeps sending `failed`; the engine deploys first. A data migration requeues the existing transient failures. Extract jobs unchanged (they fall back to Ollama). The 2026-12-04 "daily quota used up" right after a timeout was not a bug: the limiter counts every request sent, retries and timeouts included, against the free key's 20 a day; only Google's per-day 429 or that count sets the state. | Not adding a retry cap for releases: Gemini's rest (10 min) and the quota wait already pace claims |
 
 ## Appendix A — Synthetic fixtures
 

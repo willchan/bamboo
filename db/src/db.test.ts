@@ -189,7 +189,7 @@ describe("0006_retire_frames", () => {
   });
 });
 
-// DESIGN §10 #115: 0011 requeues pinyin jobs that failed only because Gemini was unavailable.
+// DESIGN §10 #116: 0011 requeues pinyin jobs that failed only because Gemini was unavailable.
 describe("0011_requeue_transient_pinyin", () => {
   let db: Db | undefined;
   afterEach(() => db?.$client.close());

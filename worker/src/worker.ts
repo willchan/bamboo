@@ -328,7 +328,7 @@ export class Worker {
     let body: CompleteRequest;
     let latency = 0;
     if (!gemini || !this.geminiOk()) {
-      // Not Gemini's fault or the job's: hand the attempt back (§10 #115).
+      // Not Gemini's fault or the job's: hand the attempt back (§10 #116).
       body = { ...base, status: "released", error: "gemini unavailable" };
     } else {
       const r = await runPinyinJob(gemini, this.d.pinyinPrompts, job.input, this.now);
@@ -354,7 +354,7 @@ export class Worker {
           this.d.log(`job ${job.job_id}: gemini refused the request; stopping (gemini only)`);
           this.stop();
         }
-        // Unavailable or out of quota: no answer, so the attempt isn't spent (§10 #115). A refusal
+        // Unavailable or out of quota: no answer, so the attempt isn't spent (§10 #116). A refusal
         // or invalid output is an answer, and counts.
         const transient =
           r.modelError instanceof GeminiError &&

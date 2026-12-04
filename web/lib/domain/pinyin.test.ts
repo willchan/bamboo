@@ -6,6 +6,7 @@ import {
   displayPinyin,
   exampleNeedsPinyin,
   examplePinyin,
+  mergedPinyin,
   pinyinJobInput,
   settleExample,
   storedExample,
@@ -14,6 +15,7 @@ import {
   pinyinText,
   replyPinyin,
   repinyin,
+  storedPinyin,
 } from "./pinyin";
 import type { PinyinPairs } from "./pinyin";
 
@@ -316,6 +318,28 @@ describe("example pinyin, merged per syllable", () => {
     expect(unanswered.examples[1]!.pinyin_sources).toEqual([]);
     // An older worker's result (no examples) settles them on the dictionary reading.
     expect(applyExampleResults(current, { examples: undefined }, {}).changed).toBe(false);
+  });
+
+  it("sends Gemini's neutral tone the dictionary doesn't list to the referee (§10 #115)", () => {
+    // Synthetic: pinyin-pro reads 害 only hài; Gemini reads 他很厉害。 as tā hěn lì hai.
+    const s = "他很厉害。";
+    const g = ["tā", "hěn", "lì", "hai"];
+    const phrase = mergedPinyin("厉害", ["lì", "hai"]);
+    expect(phrase.pending).toBe(1);
+    const settled = mergedPinyin("厉害", ["lì", "hai"], new Map([[1, "hai"]]), { final: true });
+    expect(pinyinText(settled.pinyin)).toBe("lì hai");
+    // repinyin keeps the referee's neutral choice.
+    expect(pinyinText(storedPinyin("厉害", settled.pinyinSources))).toBe("lì hai");
+
+    const pending = settleExample({ hanzi: s, english: null }, g);
+    expect(pending.pinyin_sources).toEqual([expect.objectContaining({ i: 3, rule: "pending" })]);
+    expect(exampleNeedsPinyin(pending)).toBe(true);
+    const ex = settleExample({ hanzi: s, english: null, turn_id: null }, g, new Map([[3, "hai"]]));
+    expect(pinyinText(ex.pinyin!)).toBe("tā hěn lì hai");
+    const stale = { ...ex, pinyin: ex.pinyin!.map(([c]) => [c, "x"] as [string, string]) };
+    expect(storedExample(stale as PhraseExample)).toEqual(ex);
+    // The phrase's settled reading reaches a computed example too (inheritance, #112).
+    expect(pinyinText(examplePinyin("他很厉害。", "厉害", settled.pinyin))).toBe("tā hěn lì hai");
   });
 
   it("repinyin keeps an example's referee choice and recomputes the rest", () => {

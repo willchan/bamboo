@@ -1,4 +1,4 @@
--- DESIGN §10 #115: pinyin jobs that died only because Gemini was unavailable (503, timeout,
+-- DESIGN §10 #116: pinyin jobs that died only because Gemini was unavailable (503, timeout,
 -- network, rate limit, daily quota) get their attempts back. Data only, expand-safe and idempotent
 -- (it matches `failed` rows only, and they become `queued`); schema untouched. `invalid_result`,
 -- a refusal and the rest stay failed. Logs `pinyin_jobs_requeued {count}` when it requeued any.

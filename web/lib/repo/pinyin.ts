@@ -254,7 +254,7 @@ export async function completePinyinJob(
   }
   const meta = { model: body.model ?? null, promptVersion: body.prompt_version ?? null };
   if (body.status === "released") {
-    // Gemini was unavailable, not wrong: queued again with the attempt handed back (§10 #115).
+    // Gemini was unavailable, not wrong: queued again with the attempt handed back (§10 #116).
     await runBatch(db, [releaseWrite(db, j, body.error ?? "released", meta)]);
     return { ok: true, jobStatus: "queued" };
   }

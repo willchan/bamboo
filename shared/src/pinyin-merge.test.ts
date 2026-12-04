@@ -104,8 +104,37 @@ describe("the merge's four rules (DESIGN §5.5.3b)", () => {
   it("the referee may pick the neutral tone even when the dictionary lists none", () => {
     const tizi = [slot("梯", "tī"), slot("子", "zǐ")];
     expect(refereeOptions(tizi[1]!)).toEqual(["zǐ", "zi"]);
-    // Gemini's neutral tone alone isn't a valid reading (rule 2): no referee call for it.
-    expect(mergeReading(tizi, ["tī", "zi"]).sources[0]).toMatchObject({ rule: "invalid" });
+  });
+
+  it("2/3. Gemini's neutral tone of a valid reading is a dispute even when the dictionary lists none", () => {
+    // Synthetic: 他很厉害。 pinyin-pro reads 害 hài only; Gemini reads lì hai (§10 #115).
+    const s = [
+      slot("他", "tā"),
+      slot("很", "hěn"),
+      slot("厉", "lì"),
+      slot("害", "hài"),
+      slot("。", null),
+    ];
+    const g = ["tā", "hěn", "lì", "hai"];
+    const pending = mergeReading(s, g);
+    expect(pending.sources).toEqual([expect.objectContaining({ i: 3, rule: "pending" })]);
+    expect(pending.pending).toEqual([3]);
+    expect(disputedSlots(s, alignGemini(s, g))).toEqual([3]);
+
+    const won = mergeReading(s, g, new Map([[3, "hai"]]));
+    expect(won.readings[3]).toBe("hai");
+    expect(won.sources[0]).toMatchObject({ rule: "referee", winner: "gemini", chosen: "hai" });
+    // The stored choice survives a recompute (repinyin), though the dictionary doesn't list it.
+    expect(applySources(s, won.sources)[3]).toBe("hai");
+
+    // A non-neutral reading the dictionary doesn't list still loses with no call (rule 2).
+    const off = mergeReading(s, ["tā", "hěn", "lì", "hái"]);
+    expect(off.sources[0]).toMatchObject({ rule: "invalid", chosen: "hài" });
+    expect(disputedSlots(s, off.aligned)).toEqual([]);
+    // Nor is a neutral tone of a syllable the character can't read valid.
+    expect(mergeReading(s, ["tā", "hěn", "lì", "hei"]).sources[0]).toMatchObject({
+      rule: "invalid",
+    });
   });
 
   it("Gemini's citation tone on 一/不 agrees with the computed sandhi", () => {
