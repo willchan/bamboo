@@ -168,6 +168,9 @@ words; characters still help. He already talks to his household's **OpenClaw** a
 - The **first time** a new card appears, two more buttons:
   - **Not useful**: the phrase is dropped, and the drop teaches the ranking.
   - **Already know**: graded Easy, so it comes back much later.
+- **↶ Undo**, at the top left beside ✕, once he has graded a card: it takes back the last grade
+  (a wrong tap) and shows that card's answer again to grade it once more. One step back; it's also
+  on the round's done screen, for the last card, and then the round goes on.
 - On **every** card, a **⋯** menu at the top right offers:
   - **Edit phrase**: opens the phrase's editor in the same tab (answers given so far are saved
     first); saving, dropping it or ← goes back to the round, at the same card, now edited.

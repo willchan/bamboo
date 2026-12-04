@@ -15,7 +15,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { finishRoundAction, gradeAction, notUsefulAction } from "@/app/actions";
+import { finishRoundAction, gradeAction, notUsefulAction, undoGradeAction } from "@/app/actions";
 import { LearnMoreButton, NewToday, PracticeButton, StartButton } from "@/components/start-button";
 import { startRoundAction } from "@/app/actions";
 import { Ruby } from "@/components/ruby";
@@ -98,6 +98,14 @@ export function ReviewSession(props: Props) {
 /** A card on screen; `savingAs` marks an in-round repeat waiting for its grade to be saved. */
 type ClientCard = ReviewCardView & { savingAs?: string };
 
+/** The round's latest grade, for Undo (DESIGN §4.4): the screen as it was just before it. */
+interface LastGrade {
+  reviewId: string;
+  cardId: string;
+  cards: ClientCard[];
+  index: number;
+}
+
 function RoundSession({
   roundId,
   total,
@@ -116,6 +124,7 @@ function RoundSession({
   const [saveState, setSaveState] = useState<SaveState>({ pending: 0, failed: false });
   // The page is from an older deploy and couldn't reload itself: offer Reload, not Retry.
   const [stale, setStale] = useState(false);
+  const [last, setLast] = useState<LastGrade | null>(null);
   const [saves] = useState(
     () =>
       new SaveQueue({
@@ -210,6 +219,8 @@ function RoundSession({
     if (!current || current.savingAs) return;
     const durationMs = performance.now() - shownAt.current;
     const reviewId = crypto.randomUUID();
+    setLast({ reviewId, cardId: current.cardId, cards, index });
+    setError(null);
     const effective: Grade = alreadyKnow ? 4 : g;
     const rest = cards.length - index - 1;
     const at = reinsertIndex(rest, current.dueInMsByGrade[effective], session);
@@ -264,6 +275,7 @@ function RoundSession({
   const notUseful = () => {
     if (!current) return;
     const { cardId, phraseId } = current;
+    setLast(null);
     advance(cards.filter((c, i) => i <= index || c.phraseId !== phraseId));
     const id = crypto.randomUUID();
     addPending({ kind: "notUseful", id, roundId, cardId });
@@ -272,6 +284,47 @@ function RoundSession({
       removePending(id);
     });
   };
+
+  /**
+   * Undo (DESIGN §4.4): back to the last graded card's answer, to grade it again. The screen goes
+   * back at once; the undo is saved after the grade, in order. If that grade finished the round,
+   * the round reopens.
+   */
+  const undo = () => {
+    if (!last) return;
+    const { reviewId, cardId } = last;
+    setLast(null);
+    setCards(last.cards);
+    setIndex(last.index);
+    setRevealed(true);
+    setMenuOpen(false);
+    setError(null);
+    setFinished(null);
+    finishing.current = false;
+    advancedAt.current = performance.now();
+    // A grade not yet sent still goes first; after a reload it isn't resent, and the undo is then
+    // a no-op ("gone").
+    removePending(reviewId);
+    const id = crypto.randomUUID();
+    addPending({ kind: "undo", id, roundId, cardId, reviewId });
+    saves.push(async () => {
+      const res = await undoGradeAction({ roundId, reviewId });
+      removePending(id);
+      if (res === "refused") setError("That answer couldn't be undone; it stays as graded.");
+    });
+  };
+
+  const undoButton = last ? (
+    <button
+      type="button"
+      onClick={undo}
+      className="rounded-md px-2 py-1 whitespace-nowrap text-foreground"
+      aria-label="Undo last answer"
+      data-testid="undo"
+    >
+      ↶ Undo
+    </button>
+  ) : null;
 
   const retrySaves = () => {
     saves.retry();
@@ -327,27 +380,37 @@ function RoundSession({
   );
 
   if (finished || !current) {
-    return <RoundDone today={finished} alert={saveAlert} practice={practice} />;
+    return (
+      <RoundDone
+        today={finished}
+        alert={saveAlert}
+        practice={practice}
+        undo={finished?.keepGoing ? null : undoButton}
+      />
+    );
   }
 
   const position = Math.min(index + 1, cards.length);
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pt-4 pb-6">
-      <header className="flex items-center justify-between text-sm text-muted">
-        <Link
-          href="/"
-          onClick={leave}
-          className="-ml-2 rounded-md px-2 py-1"
-          aria-label="Leave the round"
-        >
-          ✕
-        </Link>
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center text-sm text-muted">
+        <div className="flex items-center gap-1">
+          <Link
+            href="/"
+            onClick={leave}
+            className="-ml-2 rounded-md px-2 py-1"
+            aria-label="Leave the round"
+          >
+            ✕
+          </Link>
+          {undoButton}
+        </div>
         <span data-testid="progress">
           {practice ? "Practice · " : ""}
           {position} / {Math.max(total, cards.length)}
         </span>
-        <div className="relative">
+        <div className="relative justify-self-end">
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
@@ -586,10 +649,13 @@ function RoundDone({
   today,
   alert,
   practice = false,
+  undo = null,
 }: {
   today: Today | null;
   alert: ReactNode;
   practice?: boolean;
+  /** Undo of the round's last grade (DESIGN §4.4), which reopens the round. */
+  undo?: ReactNode;
 }) {
   const status = today?.status;
   if (today?.keepGoing && status?.kind === "done") {
@@ -628,6 +694,7 @@ function RoundDone({
           <Link href="/" className="text-primary underline underline-offset-4">
             Back to Today
           </Link>
+          {undo ? <div className="text-sm text-muted">{undo}</div> : null}
         </>
       )}
     </div>

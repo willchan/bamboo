@@ -11,8 +11,9 @@ import {
   type Db,
   type Phrase,
   type PinyinPairs,
+  type ReviewUndo,
 } from "@bamboo/db";
-import { and, count, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import { dayStart, nextDayStart } from "../domain/day";
@@ -415,28 +416,20 @@ export async function gradeCard(
   }
   if (practice) return gradePractice(db, c, input, now, dayEnd);
   const outcome = await reviewCard(c.id, fsrsColumns(c), input.grade, now);
-  const siblings = rows.map((r) => r.card);
 
+  const siblings = rows.map((r) => r.card);
+  const bury = siblingsToBury(siblings.map(schedCard), c.id);
+  const introduces = p.status === "queued" || p.status === "expired";
+
+  const events = [
+    eventRow("review", { card_type: c.type, rating: input.grade, source: input.source }, now),
+  ];
+  if (input.source === "already_know") {
+    events.push(eventRow("already_know", { phrase_id: p.id }, now));
+  }
   const writes: BatchItem<"sqlite">[] = [
     db.update(card).set(outcome.next).where(eq(card.id, c.id)),
-    db.insert(reviewLog).values({
-      id: input.reviewId ?? newId(),
-      cardId: c.id,
-      rating: input.grade,
-      source: input.source,
-      stateBefore: c.state,
-      roundId: input.roundId,
-      reviewedAt: now,
-      durationMs: input.durationMs,
-      fsrsLog: outcome.log,
-    }),
-    db
-      .insert(event)
-      .values(
-        eventRow("review", { card_type: c.type, rating: input.grade, source: input.source }, now),
-      ),
   ];
-  const bury = siblingsToBury(siblings.map(schedCard), c.id);
   if (bury.length)
     writes.push(db.update(card).set({ buriedUntil: dayEnd }).where(inArray(card.id, bury)));
   if (input.roundId) {
@@ -447,10 +440,7 @@ export async function gradeCard(
         .where(eq(round.id, input.roundId)),
     );
   }
-  if (input.source === "already_know") {
-    writes.push(db.insert(event).values(eventRow("already_know", { phrase_id: p.id }, now)));
-  }
-  if (p.status === "queued" || p.status === "expired") {
+  if (introduces) {
     const queue = await listQueue(db, now);
     const ranked = queue.find((q) => q.id === p.id);
     writes.push(
@@ -458,21 +448,46 @@ export async function gradeCard(
         .update(phrase)
         .set({ status: "active", introducedAt: p.introducedAt ?? now, updatedAt: now })
         .where(eq(phrase.id, p.id)),
-      db.insert(event).values(
-        eventRow(
-          "phrase_introduced",
-          {
-            phrase_id: p.id,
-            rank: ranked?.rank ?? null,
-            effective_score: ranked?.effectiveScore ?? null,
-            usefulness: p.usefulness,
-            kind: p.kind,
-          },
-          now,
-        ),
+    );
+    events.push(
+      eventRow(
+        "phrase_introduced",
+        {
+          phrase_id: p.id,
+          rank: ranked?.rank ?? null,
+          effective_score: ranked?.effectiveScore ?? null,
+          usefulness: p.usefulness,
+          kind: p.kind,
+        },
+        now,
       ),
     );
   }
+  const undo: ReviewUndo = {
+    card: fsrsColumns(c),
+    siblings: siblings
+      .filter((s) => bury.includes(s.id))
+      .map((s) => ({ id: s.id, buriedUntil: s.buriedUntil })),
+    phrase: introduces
+      ? { status: p.status, introducedAt: p.introducedAt, updatedAt: p.updatedAt }
+      : null,
+    eventIds: events.map((e) => e.id),
+  };
+  writes.push(
+    db.insert(reviewLog).values({
+      id: input.reviewId ?? newId(),
+      cardId: c.id,
+      rating: input.grade,
+      source: input.source,
+      stateBefore: c.state,
+      roundId: input.roundId,
+      reviewedAt: now,
+      durationMs: input.durationMs,
+      fsrsLog: outcome.log,
+      undo,
+    }),
+    db.insert(event).values(events),
+  );
   await runBatch(db, writes);
 
   const next = { ...c, ...outcome.next };
@@ -492,6 +507,11 @@ async function gradePractice(
   dayEnd: number,
 ): Promise<GradeResult> {
   const due = practiceDue(input.grade, c.due, dayEnd);
+  const review = eventRow(
+    "review",
+    { card_type: c.type, rating: input.grade, source: "practice" },
+    now,
+  );
   const writes: BatchItem<"sqlite">[] = [
     db.insert(reviewLog).values({
       id: input.reviewId ?? newId(),
@@ -503,12 +523,9 @@ async function gradePractice(
       reviewedAt: now,
       durationMs: input.durationMs,
       fsrsLog: { due: c.due, ...(due === null ? {} : { moved_to: due }) },
+      undo: { card: fsrsColumns(c), siblings: [], phrase: null, eventIds: [review.id] },
     }),
-    db
-      .insert(event)
-      .values(
-        eventRow("review", { card_type: c.type, rating: input.grade, source: "practice" }, now),
-      ),
+    db.insert(event).values(review),
   ];
   if (due !== null) writes.push(db.update(card).set({ due }).where(eq(card.id, c.id)));
   if (input.roundId) {
@@ -522,6 +539,87 @@ async function gradePractice(
   await runBatch(db, writes);
   const next = { ...c, due: due ?? c.due };
   return { dueInMs: next.due - now, ...practicePreview(next, now, dayEnd) };
+}
+
+export type UndoResult = "undone" | "gone" | "refused";
+
+/**
+ * Undo (DESIGN §4.4): take back the round's latest grade, so Will can grade that card again. Puts
+ * back what the grade changed (the card's schedule, its siblings' burial, the phrase's status if
+ * the grade introduced it), deletes its review log and events, and takes it off the round's count.
+ * Only the round's latest grade, and only one saved with its snapshot. If that grade finished the
+ * round, the round is reopened. A resend after the grade is already gone is "gone" (a no-op).
+ */
+export async function undoGrade(
+  db: Db,
+  input: { roundId: string; reviewId: string },
+  clock: Clock,
+): Promise<UndoResult> {
+  const [[r], [latest]] = await db.batch([
+    db.select().from(round).where(eq(round.id, input.roundId)),
+    db
+      .select()
+      .from(reviewLog)
+      .where(eq(reviewLog.roundId, input.roundId))
+      .orderBy(desc(reviewLog.reviewedAt), desc(sql`rowid`))
+      .limit(1),
+  ]);
+  if (!r) return "refused";
+  if (!latest || latest.id !== input.reviewId) {
+    const [still] = await db
+      .select({ id: reviewLog.id })
+      .from(reviewLog)
+      .where(eq(reviewLog.id, input.reviewId));
+    return still ? "refused" : "gone";
+  }
+  const undo = latest.undo;
+  if (!undo) return "refused";
+  const writes: BatchItem<"sqlite">[] = [];
+  if (r.finishedAt !== null) {
+    // The round's last card: grading it finished the round, so undoing it reopens the round.
+    writes.push(
+      db.update(round).set({ finishedAt: null }).where(eq(round.id, r.id)),
+      db.delete(event).where(and(eq(event.type, "round_finished"), eq(event.at, r.finishedAt))),
+    );
+  }
+  writes.push(
+    db.update(card).set(undo.card).where(eq(card.id, latest.cardId)),
+    ...undo.siblings.map((s) =>
+      db.update(card).set({ buriedUntil: s.buriedUntil }).where(eq(card.id, s.id)),
+    ),
+    db.delete(reviewLog).where(eq(reviewLog.id, latest.id)),
+    db
+      .update(round)
+      .set({ cards: sql`max(${round.cards} - 1, 0)` })
+      .where(eq(round.id, input.roundId)),
+    db
+      .insert(event)
+      .values(
+        eventRow(
+          "review_undone",
+          { rating: latest.rating, source: latest.source, ms: clock.now - latest.reviewedAt },
+          clock.now,
+        ),
+      ),
+  );
+  if (undo.eventIds.length) writes.push(db.delete(event).where(inArray(event.id, undo.eventIds)));
+  if (undo.phrase) {
+    // Only if nothing else moved the phrase on since (an edit, a drop): those keep their effect.
+    const [c] = await db
+      .select({ phraseId: card.phraseId })
+      .from(card)
+      .where(eq(card.id, latest.cardId));
+    if (c) {
+      writes.push(
+        db
+          .update(phrase)
+          .set(undo.phrase)
+          .where(and(eq(phrase.id, c.phraseId), eq(phrase.status, "active"))),
+      );
+    }
+  }
+  await runBatch(db, writes);
+  return "undone";
 }
 
 /** Not useful (first sight only): the phrase is dropped and the drop teaches the ranking. */

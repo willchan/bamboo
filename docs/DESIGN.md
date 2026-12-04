@@ -131,12 +131,16 @@ candidate table. A phrase waits in the queue (`queued`) until it's introduced.
 | `suspended_at` | int null | set when Will turns the card type off in the editor; suspended cards are never scheduled, and turning the type back on resumes the same card with its history |
 | `created_at` | int | |
 
-**`review_log`**: append-only. `id`, `card_id`, `rating` (1–4), `source`
+**`review_log`**: append-only, except that Undo (§4.4, §10 #114) deletes a round's latest grade. `id`, `card_id`, `rating` (1–4), `source`
 (`'session' | 'already_know' | 'asked_again' | 'practice'`; `practice` is a Practice round's
 grade, which doesn't reschedule the card, §4.4), `state_before` (the card's FSRS state before
 this review: "new cards introduced today" counts `state_before = 0`), `round_id` null (fk
 `round`; a reload resumes the round without the cards already graded in it), `reviewed_at`,
-`duration_ms` null, `fsrs_log` json (the ts-fsrs review log, dates as ms).
+`duration_ms` null, `fsrs_log` json (the ts-fsrs review log, dates as ms), `undo` json null
+(since §10 #114: what Undo restores, `ReviewUndo`: the card's scheduling columns before the
+grade, the siblings it buried with their previous `buried_until`, the phrase's
+`status`/`introduced_at`/`updated_at` if it introduced the phrase, and the ids of the events it
+wrote; null on older rows, which can't be undone).
 
 **`round`**: `id`, `practice` bool (a Practice round, §4.4; default false), `started_at`,
 `finished_at` null, `cards` int (reviews done in it), `card_ids` json (the round as built). Used
@@ -370,6 +374,16 @@ same rule applies to any grade whose next step is that short.
 about two weeks out), so it's seen once that evening. Again (1 m) or Hard (~2 m) keeps it on the
 learning step: it comes back later in the round if the step fits, or in the next round (the step
 is inside learn-ahead); Good then graduates it. "Another round" disappears once nothing is due.
+
+**Undo** (§10 #114, `undoGrade`): the round's latest grade can be taken back, one step, to grade
+that card again. The engine restores what the grade changed from `review_log.undo` (the card's
+FSRS columns, its siblings' burial, the phrase's status if the grade introduced it), deletes the
+review log row and the events the grade wrote (`review`, `already_know`, `phrase_introduced`:
+Stats counts introductions, so a re-grade must not count twice), takes one off `round.cards` and
+logs `review_undone` {rating, source, ms}. Only the round's latest grade ("refused" otherwise); a
+resend once it's gone is a no-op ("gone"). If that grade finished the round, the round reopens
+(`finished_at` null, its `round_finished` event deleted), so the last card can be undone from the
+done screen too. Not useful isn't undone here; the phrase editor restores a dropped phrase.
 Until §10 #102 a Good went to a 10-minute step and every new card was shown twice an evening.
 
 **After a round**: the daily goal is met by one finished round, or by having nothing to do, and
@@ -1582,6 +1596,12 @@ full-screen.
 - **Review** (`/review/[id]`): one card at a time. **Start** is a server action that builds the
   round, stores it and opens `/review/<round id>`; reloading resumes it. Grading, Not useful and
   finishing are server actions; Again's re-insertion (§4.4) happens in the client.
+  - **↶ Undo** (top left, beside ✕, §10 #114): shown once a card is graded, and on the round's
+    done screen. It puts the client back exactly as it was before the last grade (its cards,
+    including any in-round repeat that grade added, and position) with the answer showing, and
+    queues `undoGradeAction` after the grade's own save. It's kept in pending saves (`kind:
+    'undo'`) and, once pressed, takes the grade off them, so a reload never resends an undone
+    grade. One step: it hides until the next grade; Not useful clears it.
   - **⋯ menu** (top right, every card, §10 #110): **Edit phrase** waits for pending saves (like
     ✕), then opens `/phrases/<id>?round=<round id>` in the same tab, not a new one: a new tab
     would leave the installed PWA for Safari. With `round` (`roundReturnPath`: a round id only,
@@ -1796,6 +1816,8 @@ fallback.
   asked-again phrase; reported via `unpicked_at`)
 - `reextract_queued {turns, all?, limit?}`
 - `review {card_type, rating, source}`
+- `review_undone {rating, source, ms}` (§4.4 Undo; the undone grade's own `review`, `already_know`
+  and `phrase_introduced` events are deleted, and `round_finished` too if it reopened the round)
 - `round_finished {cards, ms}`
 - `nudge_sent {local_time, nudge_at}` (`HH:MM`, household time)
 - `worker_heartbeat {version, sha, model, ollama_ok, gemini_model, gemini_ok}` (the Gemini fields
@@ -2257,6 +2279,7 @@ bamboo/
 | 111 | **Approved (Will, 2026-11-25); details settled by T1 (same day); built in T2:** neural TTS (Azure AI Speech, `zh-CN`) replaces Web Speech as the primary audio, from SSML that pins readings to the displayed pinyin; clips are made by the engine, stored in Turso by content key, with Web Speech as the fallback. Voice `zh-CN-XiaoyiNeural`, every syllable pinned to the displayed reading, slow replay by `playbackRate` (§6.1; PLAN-done › T1, PLAN › T2) | The device voice is given only hanzi and chooses polyphone readings itself, so audio can contradict the card (长了 spoken cháng); Web Speech can't take a reading. A homophone respelling table was rejected as a context rule in disguise that can't cover every reading. Azure's `zh-CN` `sapi` phonemes are pinyin with tone digits; the cost fits the free tier. T1 listening: pinned clips said the displayed reading and sounded natural; polyphone-only was equally good, so the simpler every-syllable rule won |
 | 112 | Inside a multi-character phrase's span, an example takes the phrase's whole displayed reading, not only the syllables the merge or override settled; a single-character phrase keeps #106's settled-only rule, and 一/不 keep the sentence's sandhi unless settled (`examplePinyin`, §5.5.3). Display-only, no schema change | #107 merges each example on its own, so a polyphone the phrase kept from the dictionary (吐 tǔ) could come out differently in the example (tù) when its own merge chose the other valid reading, and the card read two ways. A multi-character phrase is one word wherever it appears, so its reading is the card's; a single character may belong to another word in the sentence. If the phrase's reading is the wrong one, Will's override now fixes both |
 | 113 | **Practice**: when no ordinary round is left, a round of up to 10 known (Review) cards not graded today, weakest first (furthest through their interval, then lapses); its grades don't reschedule, except Again, which makes the card due tomorrow; it doesn't count as the day's round (goal, Stats, reminder) | Will, on an "All caught up" evening with time to spare, had nothing to do: Another round needs due cards and Learn more needs queued phrases. Of three options he chose this one over reviewing ahead (FSRS early reviews: each counts for less, and they empty the next days' rounds, working against the one-round habit and the reminder) and an unrecorded drill (loses the signal that a card is forgotten). Grades go to `review_log` as `source: 'practice'` so nothing that reads FSRS history mistakes them for scheduled reviews. Interval fraction instead of computed retrievability: it needs no FSRS-version-specific curve and ranks the same way |
+| 114 | **Undo** the round's latest grade, one step, from a visible ↶ in the review header (and the done screen, which reopens the round); the grade's `review_log` row and events are deleted and its snapshot restored, rather than appending a correcting row | Will's iPhone feedback (Dec 2026): a wrong tap on a grade couldn't be fixed. A visible control, not the ⋯ menu (his call). Deleting keeps every reader of `review_log` (Stats, today's introductions, a round's resume, FSRS history) right with no new filter; a mistaken tap isn't a review worth keeping. The snapshot is stored with the grade, so undo doesn't depend on replaying FSRS. Amends #24/#77's "append-only" for this one case |
 
 ## Appendix A — Synthetic fixtures
 

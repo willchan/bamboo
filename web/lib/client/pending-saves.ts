@@ -16,7 +16,9 @@ export type PendingSave =
       alreadyKnow: boolean;
       durationMs: number | null;
     }
-  | { kind: "notUseful"; id: string; roundId: string; cardId: string };
+  | { kind: "notUseful"; id: string; roundId: string; cardId: string }
+  /** Undo (DESIGN §4.4) of the grade `reviewId`; its card is shown again, not left out. */
+  | { kind: "undo"; id: string; roundId: string; cardId: string; reviewId: string };
 
 const KEY = "bamboo.pendingSaves.v1";
 
@@ -34,7 +36,9 @@ const isPending = (x: unknown): x is PendingSave => {
   const p = x as Partial<PendingSave> | null;
   return (
     !!p &&
-    (p.kind === "grade" || p.kind === "notUseful") &&
+    (p.kind === "grade" ||
+      p.kind === "notUseful" ||
+      (p.kind === "undo" && typeof p.reviewId === "string")) &&
     typeof p.id === "string" &&
     typeof p.roundId === "string" &&
     typeof p.cardId === "string"
