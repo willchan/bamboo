@@ -4,18 +4,21 @@
 //
 // Per hanzi syllable:
 //   1. computed and Gemini's agree → accept;
-//   2. Gemini's isn't a valid reading of the character → the computed one, no extra call;
-//   3. both valid → the referee, which must choose among the valid readings plus the neutral
-//      tone; anything else is rejected and the computed reading stays;
+//   2. Gemini's isn't a valid reading of the character, nor the neutral tone of one → the
+//      computed one, no extra call;
+//   3. both valid (Gemini's may be a valid reading's neutral tone the dictionary doesn't list,
+//      e.g. 害 hai in 厉害, §10 #115) → the referee, which must choose among the valid readings
+//      plus their neutral tones; anything else is rejected and the computed reading stays;
 //   4. Will's override wins over all of it (applied at display time, `displayPinyin`).
-// Stored pinyin is therefore always a valid dictionary reading (or its neutral tone, when the
-// referee chose it).
+// Stored pinyin is therefore always a valid dictionary reading or its neutral tone, chosen by the
+// referee.
 import { sharedConfig } from "./config";
 import type { PinyinSlot } from "./contracts/jobs";
 
 /** How a disputed syllable was settled. */
 export type PinyinRule =
-  /** Gemini's reading isn't valid for the character: the computed one stays (rule 2). */
+  /** Gemini's reading isn't valid for the character (nor a valid one's neutral tone): the
+   * computed one stays (rule 2). */
   | "invalid"
   /** Both valid; the referee chose `chosen` (rule 3). */
   | "referee"
@@ -115,9 +118,13 @@ const agrees = (slot: PinyinSlot, g: string, sandhi: readonly string[]) =>
   g === slot.computed ||
   (sandhi.includes(slot.char) && neutralTone(g) === neutralTone(slot.computed!));
 
-const isValid = (slot: PinyinSlot, g: string) => g === slot.computed || slot.readings.includes(g);
+/** Gemini's syllable is worth a referee call: a valid reading, or a valid reading's neutral tone. */
+const isValid = (slot: PinyinSlot, g: string) => refereeOptions(slot).includes(g);
 
-/** The slots where both readings are valid and differ: what the referee is asked about. */
+/**
+ * The slots where both readings are valid (Gemini's possibly a valid reading's neutral tone) and
+ * differ: what the referee is asked about.
+ */
 export function disputedSlots(
   slots: readonly PinyinSlot[],
   aligned: readonly (string | null)[] | null,
