@@ -150,6 +150,12 @@ const completeBase = {
 export const CompleteRequest = z.discriminatedUnion("status", [
   z.object({ ...completeBase, status: z.literal("done"), result: z.unknown() }),
   z.object({ ...completeBase, status: z.literal("failed"), error: z.string().max(2000) }),
+  /**
+   * A `pinyin` attempt that never got an answer because Gemini was unavailable (503, timeout,
+   * network, quota): back to `queued` without using up the attempt (DESIGN §5.3, §10 #115). An
+   * engine that doesn't know it answers 400, so the worker deploys after the engine.
+   */
+  z.object({ ...completeBase, status: z.literal("released"), error: z.string().max(2000) }),
 ]);
 export type CompleteRequest = z.input<typeof CompleteRequest>;
 

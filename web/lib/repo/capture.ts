@@ -477,7 +477,7 @@ async function claimExtractJob(
 export interface CompleteBody {
   job_id: string;
   attempt: number;
-  status: "done" | "failed";
+  status: "done" | "failed" | "released";
   result?: unknown;
   error?: string;
   model?: string | null;
@@ -516,7 +516,8 @@ export async function completeJob(
   if (isStaleAttempt(j, body.attempt)) return { ok: false, error: "stale_attempt" };
   const meta = { model: body.model ?? null, promptVersion: body.prompt_version ?? null };
 
-  if (body.status === "failed") {
+  // `released` is a pinyin outcome; an extract_turn job treats it as a failed attempt.
+  if (body.status === "failed" || body.status === "released") {
     const next = statusAfterFailure(j.attempt);
     await runBatch(db, failWrites(db, j, next, body.error ?? "failed", now, meta));
     await maybeFinishImport(db, j.importId, now);

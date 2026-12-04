@@ -79,7 +79,7 @@ export interface JobReport {
   type: JobType;
   attempt: number;
   /** What the worker sent. */
-  status: "done" | "failed";
+  status: "done" | "failed" | "released";
   /** The model that ran it (Gemini's, or Ollama's on fallback). */
   model: string;
   /** The prompt(s) that ran (a pinyin job's says whether the referee was asked). */
@@ -328,7 +328,8 @@ export class Worker {
     let body: CompleteRequest;
     let latency = 0;
     if (!gemini || !this.geminiOk()) {
-      body = { ...base, status: "failed", error: "gemini unavailable" };
+      // Not Gemini's fault or the job's: hand the attempt back (§10 #115).
+      body = { ...base, status: "released", error: "gemini unavailable" };
     } else {
       const r = await runPinyinJob(gemini, this.d.pinyinPrompts, job.input, this.now);
       latency = r.latencyMs;
@@ -353,14 +354,24 @@ export class Worker {
           this.d.log(`job ${job.job_id}: gemini refused the request; stopping (gemini only)`);
           this.stop();
         }
-        body = { ...base, status: "failed", latency_ms: latency, error: r.error.slice(0, 2000) };
+        // Unavailable or out of quota: no answer, so the attempt isn't spent (§10 #115). A refusal
+        // or invalid output is an answer, and counts.
+        const transient =
+          r.modelError instanceof GeminiError &&
+          (r.modelError.kind === "unavailable" || r.modelError.kind === "quota");
+        body = {
+          ...base,
+          status: transient ? "released" : "failed",
+          latency_ms: latency,
+          error: r.error.slice(0, 2000),
+        };
       }
     }
     return this.report(job, body, {
       items: 0,
       droppedName: 0,
       latency,
-      what: body.status === "failed" ? body.error : null,
+      what: body.status === "done" ? null : body.error,
     });
   }
 

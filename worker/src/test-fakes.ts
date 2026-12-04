@@ -150,6 +150,9 @@ export class FakeEngine {
           return json(422, { error: "invalid_result", message: `job is now ${j.status}` });
         }
         j.status = "done";
+      } else if (req.status === "released") {
+        j.status = "queued";
+        j.attempt -= 1;
       } else {
         retryOrFail();
       }

@@ -149,6 +149,28 @@ function failWrite(
     );
 }
 
+/** Back to `queued` with this attempt not counted (the next claim makes it `attempt` again). */
+function releaseWrite(
+  db: Db,
+  j: PinyinJob,
+  error: string,
+  meta: { model?: string | null; promptVersion?: string | null },
+): BatchItem<"sqlite"> {
+  return db
+    .update(pinyinJob)
+    .set({
+      status: "queued",
+      attempt: j.attempt - 1,
+      error,
+      leaseExpiresAt: null,
+      ...(meta.model !== undefined ? { model: meta.model } : {}),
+      ...(meta.promptVersion !== undefined ? { promptVersion: meta.promptVersion } : {}),
+    })
+    .where(
+      and(eq(pinyinJob.id, j.id), eq(pinyinJob.attempt, j.attempt), eq(pinyinJob.status, "leased")),
+    );
+}
+
 /** A job the example-pinyin backfill queued (§10 #107). */
 const isBackfillJob = sql`coalesce(json_extract(${pinyinJob.input}, '$.backfill'), 0) = 1`;
 
@@ -219,7 +241,7 @@ export async function completePinyinJob(
   j: PinyinJob,
   body: {
     attempt: number;
-    status: "done" | "failed";
+    status: "done" | "failed" | "released";
     result?: unknown;
     error?: string;
     model?: string | null;
@@ -231,6 +253,11 @@ export async function completePinyinJob(
     return { ok: false, error: "stale_attempt" };
   }
   const meta = { model: body.model ?? null, promptVersion: body.prompt_version ?? null };
+  if (body.status === "released") {
+    // Gemini was unavailable, not wrong: queued again with the attempt handed back (§10 #115).
+    await runBatch(db, [releaseWrite(db, j, body.error ?? "released", meta)]);
+    return { ok: true, jobStatus: "queued" };
+  }
   if (body.status === "failed") {
     const next = statusAfterFailure(j.attempt);
     await runBatch(db, [failWrite(db, j, next, body.error ?? "failed", now, meta)]);

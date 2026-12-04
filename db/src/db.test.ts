@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestDb, MIGRATIONS_FOLDER, type Db } from "./client";
 import { databaseUrlFromEnv, DEFAULT_DATABASE_URL, vercelMigrateProblem } from "./env";
-import { card, event, phrase, reviewLog, setting } from "./schema/index";
+import { card, event, phrase, pinyinJob, reviewLog, setting } from "./schema/index";
 
 describe("migrations", () => {
   let db: Db | undefined;
@@ -186,5 +186,62 @@ describe("0006_retire_frames", () => {
     // Running it again changes nothing.
     await retire(db);
     expect(await db.select().from(event).where(eq(event.type, "phrase_retired"))).toHaveLength(2);
+  });
+});
+
+// DESIGN §10 #115: 0011 requeues pinyin jobs that failed only because Gemini was unavailable.
+describe("0011_requeue_transient_pinyin", () => {
+  let db: Db | undefined;
+  afterEach(() => db?.$client.close());
+
+  const statements = readFileSync(
+    join(MIGRATIONS_FOLDER, "0011_requeue_transient_pinyin.sql"),
+    "utf8",
+  )
+    .split("--> statement-breakpoint")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const job = (id: string, status: "failed" | "done" | "queued", error: string | null) => ({
+    id,
+    phraseId: `p-${id}`,
+    status,
+    input: {},
+    attempt: 3,
+    error,
+    createdAt: 1,
+    finishedAt: status === "queued" ? null : 2,
+  });
+
+  it("requeues only the transient failures, with attempts reset, and is idempotent", async () => {
+    db = await createTestDb();
+    await db
+      .insert(pinyinJob)
+      .values([
+        job("a", "failed", "gemini: HTTP 503 UNAVAILABLE"),
+        job("b", "failed", "gemini: timed out"),
+        job("c", "failed", "gemini: daily quota used up (HTTP 429 RESOURCE_EXHAUSTED)"),
+        job("d", "failed", "gemini unavailable"),
+        job("e", "failed", "invalid_result"),
+        job("f", "failed", "lease expired"),
+        job("g", "done", "gemini: timed out"),
+        job("h", "queued", null),
+      ]);
+    for (const sql of statements) await db.$client.execute(sql);
+    const rows = new Map((await db.select().from(pinyinJob)).map((j) => [j.id, j]));
+    for (const id of ["a", "b", "c", "d"])
+      expect(rows.get(id)).toMatchObject({ status: "queued", attempt: 0, finishedAt: null });
+    for (const id of ["e", "f"])
+      expect(rows.get(id)).toMatchObject({ status: "failed", attempt: 3 });
+    expect(rows.get("g")).toMatchObject({ status: "done", attempt: 3 });
+    const logged = await db.select().from(event).where(eq(event.type, "pinyin_jobs_requeued"));
+    expect(logged.map((e) => e.data)).toEqual([{ count: 4 }]);
+
+    for (const sql of statements) await db.$client.execute(sql);
+    expect(
+      await db.select().from(event).where(eq(event.type, "pinyin_jobs_requeued")),
+    ).toHaveLength(1);
+    expect((await db.select().from(pinyinJob)).filter((j) => j.status === "failed")).toHaveLength(
+      2,
+    );
   });
 });

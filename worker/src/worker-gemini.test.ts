@@ -739,6 +739,45 @@ describe("pinyin jobs", () => {
     });
   });
 
+  it("releases the attempt when Gemini is unavailable, but counts an invalid answer", async () => {
+    const { engine, fake, worker } = setup();
+    engine.addPinyin(input(null));
+    fake.replies = [503, 503]; // both tries of one attempt
+    await worker.run();
+    // (The idle polls may let Gemini's rest end, and the job be tried again: still released.)
+    expect(engine.completes.every((c) => c.status === "released")).toBe(true);
+    expect(engine.jobs[0]).toMatchObject({ status: "queued", attempt: 0 });
+
+    const b = setup();
+    b.engine.addPinyin(input(null));
+    b.fake.replies = ["not json", "still not json"];
+    await b.worker.run();
+    expect(b.engine.completes[0]!.status).toBe("failed");
+    expect(b.engine.jobs[0]!.attempt).toBeGreaterThanOrEqual(1);
+  });
+
+  it("releases on a timeout, a network error and the daily quota too", async () => {
+    for (const replies of [["network", "network"], [{ status: 429, daily: true } as const]]) {
+      const { engine, fake, worker } = setup();
+      engine.addPinyin(input(null));
+      fake.replies = [...replies];
+      await worker.run();
+      expect(engine.completes.length).toBeGreaterThan(0);
+      expect(engine.completes.every((c) => c.status === "released")).toBe(true);
+      expect(engine.jobs[0]).toMatchObject({ attempt: 0 });
+    }
+  });
+
+  it("a timeout or 503 never marks the daily quota used up", async () => {
+    const { engine, fake, worker, clock } = setup({ rpd: 1000 });
+    engine.addPinyin(input(null));
+    fake.replies = [503, 503];
+    await worker.run();
+    expect(worker.geminiOk()).toBe(false); // resting, not out of quota
+    clock.t += G.downMinutes * 60_000;
+    expect(worker.geminiOk()).toBe(true);
+  });
+
   it("isn't claimed while Gemini is off", async () => {
     const { engine, worker } = setup();
     engine.addPinyin(input(null));

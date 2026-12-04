@@ -1085,6 +1085,16 @@ that fails `ExtractTurnResult` (422), or a lease that runs out uses it up. Below
 repair turn happens inside one attempt. The worker should send `latency_ms` and `repaired` with
 each result for the `extraction` event.
 
+**Released attempts (`pinyin` jobs, §10 #115).** A `pinyin` attempt that got no answer because
+Gemini was unavailable (503, timeout, network error, rate limit, daily quota, or the worker's own
+"Gemini is resting") is reported `status: "released"` (`CompleteRequest`), not `failed`: the
+engine puts the job back to `queued` with `attempt` decremented, so it doesn't count toward
+`maxAttempts`. A refusal, invalid output (422) and an expired lease still count. The worker only
+claims `pinyin` jobs while Gemini is up and has quota, so a release doesn't spin. `extract_turn`
+jobs keep the old rule (a `released` sent for one counts as a failure); they fall back to Ollama
+instead. Migration `0011_requeue_transient_pinyin` requeued the `failed` pinyin jobs whose last
+error was one of those, once (idempotent; logs `pinyin_jobs_requeued {count}`).
+
 **The worker** (`worker/src/`, M4; tunables in `sharedConfig.worker`):
 
 - **Prompt file format.** `extract_turn.v{N}.md` has three parts, each after a marker line:
@@ -2280,6 +2290,7 @@ bamboo/
 | 112 | Inside a multi-character phrase's span, an example takes the phrase's whole displayed reading, not only the syllables the merge or override settled; a single-character phrase keeps #106's settled-only rule, and 一/不 keep the sentence's sandhi unless settled (`examplePinyin`, §5.5.3). Display-only, no schema change | #107 merges each example on its own, so a polyphone the phrase kept from the dictionary (吐 tǔ) could come out differently in the example (tù) when its own merge chose the other valid reading, and the card read two ways. A multi-character phrase is one word wherever it appears, so its reading is the card's; a single character may belong to another word in the sentence. If the phrase's reading is the wrong one, Will's override now fixes both |
 | 113 | **Practice**: when no ordinary round is left, a round of up to 10 known (Review) cards not graded today, weakest first (furthest through their interval, then lapses); its grades don't reschedule, except Again, which makes the card due tomorrow; it doesn't count as the day's round (goal, Stats, reminder) | Will, on an "All caught up" evening with time to spare, had nothing to do: Another round needs due cards and Learn more needs queued phrases. Of three options he chose this one over reviewing ahead (FSRS early reviews: each counts for less, and they empty the next days' rounds, working against the one-round habit and the reminder) and an unrecorded drill (loses the signal that a card is forgotten). Grades go to `review_log` as `source: 'practice'` so nothing that reads FSRS history mistakes them for scheduled reviews. Interval fraction instead of computed retrievability: it needs no FSRS-version-specific curve and ranks the same way |
 | 114 | **Undo** the round's latest grade, one step, from a visible ↶ in the review header (and the done screen, which reopens the round); the grade's `review_log` row and events are deleted and its snapshot restored, rather than appending a correcting row | Will's iPhone feedback (Dec 2026): a wrong tap on a grade couldn't be fixed. A visible control, not the ⋯ menu (his call). Deleting keeps every reader of `review_log` (Stats, today's introductions, a round's resume, FSRS history) right with no new filter; a mistaken tap isn't a review worth keeping. The snapshot is stored with the grade, so undo doesn't depend on replaying FSRS. Amends #24/#77's "append-only" for this one case |
+| 115 | A `pinyin` attempt that fails because Gemini is unavailable isn't an attempt: the worker reports `released` (new `CompleteRequest` status) and the engine requeues it with `attempt - 1` | 25 of 422 pinyin jobs ended `failed` after 3 attempts, all from 503s, timeouts or the daily quota, so their phrases kept the dictionary reading for good (e.g. a structural 得 as dé). Gemini being down says nothing about the job. Counting stays for real failures (invalid result, refusal, lease expiry) so a bad job still ends. Expand-compatible: an old worker keeps sending `failed`; the engine deploys first. A data migration requeues the existing transient failures. Extract jobs unchanged (they fall back to Ollama). The 2026-12-04 "daily quota used up" right after a timeout was not a bug: the limiter counts every request sent, retries and timeouts included, against the free key's 20 a day; only Google's per-day 429 or that count sets the state. | Not adding a retry cap for releases: Gemini's rest (10 min) and the quota wait already pace claims |
 
 ## Appendix A — Synthetic fixtures
 
