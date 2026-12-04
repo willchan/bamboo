@@ -22,6 +22,7 @@ export default async function ReviewPage({ params }: PageProps<"/review/[id]">) 
       <ReviewSession
         roundId={round.id}
         total={round.total}
+        practice={round.practice}
         initialCards={round.cards}
         session={config.session}
       />

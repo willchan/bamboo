@@ -12,6 +12,9 @@ export interface SchedCard {
   state: number;
   due: number;
   buriedUntil: number | null;
+  /** When it was last graded (ts-fsrs `last_review`); Practice ranks by it. */
+  lastReview?: number | null;
+  lapses?: number;
 }
 
 export interface RoundState {
@@ -21,6 +24,8 @@ export interface RoundState {
   queue: readonly { phraseId: string; cards: readonly SchedCard[] }[];
   /** New cards first shown since the start of today (Not useful doesn't count). */
   introducedToday: number;
+  /** Cards graded since the start of today, in any round: Practice leaves them out. */
+  reviewedToday?: ReadonlySet<string>;
 }
 
 export type SlotKind = "learning" | "review" | "new";
@@ -184,6 +189,11 @@ export interface Workload {
    * still allowed today. The round's end then starts the next round, new cards first.
    */
   keepGoing: boolean;
+  /**
+   * Practice (§4.4): cards a Practice round would hold, offered only when an ordinary round would
+   * be empty (nothing due, no new card allowed). 0: don't offer it.
+   */
+  practice: number;
 }
 
 /** What a round started now would contain, in counts (Today's "1 round · N due · M new"). */
@@ -192,14 +202,61 @@ export function workload(now: number, state: RoundState, opts: RoundOptions): Wo
   const c = candidates(now, state, opts);
   const due = c.learning.length + c.review.length;
   const newAvailable = Math.min(c.newAllowance, c.fresh.length);
+  const roundCards = buildRound(now, state, { ...opts, session: s, learnMore: false }).length;
   return {
     due,
     newAvailable,
-    roundCards: buildRound(now, state, { ...opts, session: s, learnMore: false }).length,
+    roundCards,
     learnMore: c.extraNew,
     newToday: { introduced: state.introducedToday, target: s.newPerDay },
     keepGoing: newAvailable > 0 && state.queue.length >= s.keepGoingMinQueue,
+    practice: roundCards === 0 ? practiceRound(now, state, { ...opts, session: s }).length : 0,
   };
+}
+
+/**
+ * How far through its current interval a card is: 0 just reviewed, 1 due now. FSRS sets the due
+ * date where recall drops to the desired retention, so a higher fraction means a weaker memory,
+ * whatever the interval's length (a 2-day card a day in is weaker than a 60-day card a day in).
+ */
+export function intervalElapsed(c: SchedCard, now: number): number {
+  const last = c.lastReview ?? null;
+  if (last === null || c.due <= last) return 1;
+  return Math.min(1, Math.max(0, (now - last) / (c.due - last)));
+}
+
+/**
+ * Practice (§4.4, §10 #113): up to `roundSize` cards Will already knows (Review state, not buried,
+ * not graded today), weakest first: furthest through their interval, then most lapses. One card
+ * per phrase. Grading them doesn't reschedule anything except Again (`practiceDue`).
+ */
+export function practiceRound(now: number, state: RoundState, opts: RoundOptions): RoundSlot[] {
+  const s = opts.session ?? config.session;
+  const done = state.reviewedToday ?? new Set<string>();
+  const ranked = state.activeCards
+    .filter((c) => c.state === State.Review && !isBuried(c, now) && !done.has(c.id))
+    .map((c) => ({ c, elapsed: intervalElapsed(c, now) }))
+    .sort(
+      (a, b) => b.elapsed - a.elapsed || (b.c.lapses ?? 0) - (a.c.lapses ?? 0) || a.c.due - b.c.due,
+    );
+  const seen = new Set<string>();
+  const out: RoundSlot[] = [];
+  for (const { c } of ranked) {
+    if (out.length >= s.roundSize) break;
+    if (seen.has(c.phraseId)) continue;
+    seen.add(c.phraseId);
+    out.push(slot(c, "review"));
+  }
+  return out;
+}
+
+/**
+ * A Practice grade (§4.4): Again brings the card back tomorrow (its due date moves to the start of
+ * the next household day if that's sooner); any other grade leaves the schedule alone. Returns the
+ * new due date, or null for no change.
+ */
+export function practiceDue(grade: number, due: number, dayEnd: number): number | null {
+  return grade === 1 && due > dayEnd ? dayEnd : null;
 }
 
 export type TodayStatus =

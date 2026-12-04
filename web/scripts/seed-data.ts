@@ -1,7 +1,8 @@
 // The synthetic seed (CLAUDE.md › Privacy: invented content only), shared by `pnpm db:seed`, the
 // `dev:seeded` server, `pnpm --filter web shot` and the seeded e2e project. Relative to `now`, it
 // leaves phrases in every state — new (queued), retired frames (dropped), learning (five introduced today, which uses up
-// today's `newPerDay` new cards, so Today offers "Learn 3 more"), and review cards due now — plus finished
+// today's `newPerDay` new cards, so Today offers "Learn 3 more"), review cards due now and a few known
+// cards not due yet (Practice, once the due ones are done) — plus finished
 // rounds on past days (Stats), imports with turns, extraction events and one failed job (Imports;
 // the newest import was read with a newer prompt, so it offers a re-run), and a recent worker
 // heartbeat, and two learning phrases a re-run no longer picks (H6). Idempotent: phrases already present (by hanzi key) are skipped,
@@ -51,6 +52,11 @@ export interface Seed {
   usefulness: number;
   /** Days ago it was introduced and reviewed (Good, Good); seeded as due now. */
   activeDaysAgo?: number;
+  /**
+   * With `activeDaysAgo`: known and not due for a few days, so once today's rounds are done Today
+   * offers Practice (DESIGN §4.4).
+   */
+  notDue?: boolean;
   /** Introduced today (one Again, now on its learning step): uses up today's new cards. */
   learningToday?: boolean;
   extraCard?: CardType;
@@ -294,6 +300,36 @@ export const SEEDS: Seed[] = [
     turnKind: "errand",
     usefulness: 2,
   },
+  {
+    kind: "term",
+    hanzi: "围嘴",
+    english: "bib",
+    tags: ["baby", "feeding"],
+    turnKind: "decode",
+    usefulness: 4,
+    activeDaysAgo: 10,
+    notDue: true,
+  },
+  {
+    kind: "sentence",
+    hanzi: "把鞋穿上。",
+    english: "Put your shoes on.",
+    tags: ["toddler"],
+    turnKind: "say",
+    usefulness: 5,
+    activeDaysAgo: 7,
+    notDue: true,
+  },
+  {
+    kind: "term",
+    hanzi: "晾衣服",
+    english: "hang the laundry to dry",
+    tags: ["household"],
+    turnKind: "decode",
+    usefulness: 3,
+    activeDaysAgo: 5,
+    notDue: true,
+  },
 ];
 
 const MIN = 60_000;
@@ -445,8 +481,13 @@ async function seedPhrases(db: Db, now: number): Promise<number> {
       cols = r.next;
       at += grades.length === 3 && at > at0 ? 2 * DAY : 10 * MIN;
     }
-    // Older ones are made due now-ish whatever interval FSRS chose, so a round has review cards.
-    const due = s.learningToday ? cols.due : now - (i % 3) * 60 * MIN;
+    // Older ones are made due now-ish whatever interval FSRS chose, so a round has review cards;
+    // `notDue` ones are due in a few days, for Practice.
+    const due = s.learningToday
+      ? cols.due
+      : s.notDue
+        ? now + (2 + (i % 4)) * DAY
+        : now - (i % 3) * 60 * MIN;
     await db
       .update(card)
       .set({ ...cols, due })

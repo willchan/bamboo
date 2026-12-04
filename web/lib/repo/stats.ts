@@ -40,7 +40,10 @@ export async function getStats(db: Db, clock: Clock): Promise<StatsView> {
     db
       .select({ finishedAt: round.finishedAt })
       .from(round)
-      .where(and(isNotNull(round.finishedAt), gte(round.finishedAt, from))),
+      // Practice rounds (§4.4) aren't practice days: only ordinary rounds count for the habit.
+      .where(
+        and(isNotNull(round.finishedAt), gte(round.finishedAt, from), eq(round.practice, false)),
+      ),
     db
       .select({
         rating: reviewLog.rating,

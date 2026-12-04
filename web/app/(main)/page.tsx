@@ -3,7 +3,7 @@ import { anotherRoundLabel, doneHeading } from "@/lib/domain/session";
 import Link from "next/link";
 import { signOut } from "@/auth";
 import { BambooMark } from "@/components/bamboo-mark";
-import { LearnMoreButton, NewToday, StartButton } from "@/components/start-button";
+import { LearnMoreButton, NewToday, PracticeButton, StartButton } from "@/components/start-button";
 import { VoiceHint } from "@/components/voice-hint";
 import { APP_NAME } from "@/lib/app";
 import { requireUser } from "@/lib/auth/current";
@@ -31,8 +31,17 @@ export default async function TodayPage() {
   return timed("page /", async () => {
     const user = await requireUser();
     const clock = serverClock();
-    const { status, queueSize, learnMore, newToday, keepGoing, worker, nudgeOn, nudgeAt } =
-      await loadTodayPage(getDb(), clock);
+    const {
+      status,
+      queueSize,
+      learnMore,
+      newToday,
+      keepGoing,
+      practice,
+      worker,
+      nudgeOn,
+      nudgeAt,
+    } = await loadTodayPage(getDb(), clock);
 
     return (
       <>
@@ -73,6 +82,7 @@ export default async function TodayPage() {
             </>
           )}
           {learnMore > 0 ? <LearnMoreButton n={learnMore} /> : null}
+          {practice > 0 ? <PracticeButton n={practice} /> : null}
           {newToday.introduced > 0 || keepGoing ? (
             <NewToday {...newToday} limitReached={learnMore > 0} />
           ) : null}

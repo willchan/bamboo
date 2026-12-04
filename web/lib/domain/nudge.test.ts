@@ -30,6 +30,7 @@ const work = (o: Partial<Workload> = {}): Workload => ({
   learnMore: 0,
   newToday: { introduced: 0, target: 30 },
   keepGoing: false,
+  practice: 0,
   ...o,
 });
 

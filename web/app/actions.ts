@@ -35,16 +35,17 @@ import { timed } from "@/lib/timing";
 
 /**
  * Start a round and open it; back to Today if there's nothing to review. A `learnMore=1` field
- * asks for extra new cards, `keepGoing=1` for new cards first (§4.4); the engine decides whether
- * they're allowed.
+ * asks for extra new cards, `keepGoing=1` for new cards first, `practice=1` for a Practice round
+ * (§4.4); the engine decides whether they're allowed.
  */
 export async function startRoundAction(fd?: FormData): Promise<void> {
   return timed("action startRound", async () => {
     await requireUser();
     const learnMore = fd?.get("learnMore") === "1";
     const keepGoing = fd?.get("keepGoing") === "1";
+    const practice = fd?.get("practice") === "1";
     const clock = serverClock();
-    const id = await startRound(getDb(), clock, { learnMore, keepGoing });
+    const id = await startRound(getDb(), clock, { learnMore, keepGoing, practice });
     // Make the round's missing neural clips now, paced, so the first play doesn't wait (§6.1).
     if (id && neuralEnabled()) after(() => warmRound(getDb(), id, clock.now));
     redirect(id ? `/review/${id}` : "/");
