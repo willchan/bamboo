@@ -27,6 +27,8 @@ import {
 import {
   buildRound,
   isFirstSight,
+  practiceDue,
+  practiceRound,
   siblingsToBury,
   todayStatus,
   workload,
@@ -68,6 +70,8 @@ const schedCard = (c: Card): SchedCard => ({
   state: c.state,
   due: c.due,
   buriedUntil: c.buriedUntil,
+  lastReview: c.lastReview,
+  lapses: c.lapses,
 });
 
 /** A phrase's cards in the order they should be introduced: oldest first, Listen before Say. */
@@ -95,14 +99,22 @@ function roundStateQueries(db: Db, start: number) {
       .select({ n: count() })
       .from(reviewLog)
       .where(and(gte(reviewLog.reviewedAt, start), eq(reviewLog.stateBefore, 0))),
-    db.select({ n: count() }).from(round).where(gte(round.finishedAt, start)),
+    // Practice rounds don't meet the daily goal (§4.4).
+    db
+      .select({ n: count() })
+      .from(round)
+      .where(and(gte(round.finishedAt, start), eq(round.practice, false))),
+    db
+      .selectDistinct({ cardId: reviewLog.cardId })
+      .from(reviewLog)
+      .where(gte(reviewLog.reviewedAt, start)),
   ] as const;
 }
 
 type RoundStateRows = BatchResponse<ReturnType<typeof roundStateQueries>>;
 
 function toLoadedState(
-  [cards, queued, [introduced], [finished]]: RoundStateRows,
+  [cards, queued, [introduced], [finished], reviewed]: RoundStateRows,
   clock: Clock,
 ): LoadedState {
   const queue = orderQueue(queued, clock.now);
@@ -119,6 +131,7 @@ function toLoadedState(
         cards: (byPhrase.get(p.id) ?? []).sort(cardOrder).map(schedCard),
       })),
       introducedToday: introduced?.n ?? 0,
+      reviewedToday: new Set(reviewed.map((r) => r.cardId)),
     },
     dayStart: dayStart(clock.now, dayOpts(clock)),
     dayEnd: nextDayStart(clock.now, dayOpts(clock)),
@@ -141,6 +154,8 @@ export interface Today {
   newToday: Workload["newToday"];
   /** Keep going (§4.4): a backlog and room under today's target; the round's end goes on. */
   keepGoing: boolean;
+  /** Practice (§4.4): cards a Practice round would hold; 0 while an ordinary round has cards. */
+  practice: number;
 }
 
 export async function getToday(db: Db, clock: Clock): Promise<Today> {
@@ -155,6 +170,7 @@ function todayFrom(loaded: LoadedState, clock: Clock): Today {
     learnMore: w.learnMore,
     newToday: w.newToday,
     keepGoing: w.keepGoing,
+    practice: w.practice,
   };
 }
 
@@ -162,23 +178,31 @@ function todayFrom(loaded: LoadedState, clock: Clock): Today {
  * Build a round now and record it. Null when there's nothing to review. `learnMore` asks for
  * extra new cards beyond today's cap; the engine grants them only once the cap is used up (§4.4).
  * `keepGoing` asks for new cards first; granted only while `Workload.keepGoing` holds.
+ * `practice` asks for a Practice round; granted only while an ordinary round would be empty, so
+ * a stale button gives an ordinary round when something is due.
  */
 export async function startRound(
   db: Db,
   clock: Clock,
-  opts: { learnMore?: boolean; keepGoing?: boolean } = {},
+  opts: { learnMore?: boolean; keepGoing?: boolean; practice?: boolean } = {},
 ): Promise<string | null> {
   const loaded = await loadRoundState(db, clock);
   const base = { dayEnd: loaded.dayEnd };
-  const keepGoing = opts.keepGoing === true && workload(clock.now, loaded.state, base).keepGoing;
-  const slots = buildRound(clock.now, loaded.state, {
-    ...base,
-    learnMore: opts.learnMore ?? false,
-    keepGoing,
-  });
+  const w = workload(clock.now, loaded.state, base);
+  const practice = opts.practice === true && w.practice > 0;
+  const keepGoing = opts.keepGoing === true && w.keepGoing;
+  const slots = practice
+    ? practiceRound(clock.now, loaded.state, base)
+    : buildRound(clock.now, loaded.state, {
+        ...base,
+        learnMore: opts.learnMore ?? false,
+        keepGoing,
+      });
   if (slots.length === 0) return null;
   const id = newId();
-  await db.insert(round).values({ id, startedAt: clock.now, cardIds: slots.map((s) => s.cardId) });
+  await db
+    .insert(round)
+    .values({ id, startedAt: clock.now, practice, cardIds: slots.map((s) => s.cardId) });
   return id;
 }
 
@@ -229,7 +253,25 @@ async function intervalPreview(c: Card, now: number): Promise<IntervalPreview> {
   };
 }
 
-async function cardView(c: Card, p: Phrase, now: number, neural: boolean): Promise<ReviewCardView> {
+/**
+ * A Practice card's grade labels (§4.4): Again brings it back tomorrow, the rest change nothing.
+ * Nothing comes back inside the round, so every `dueInMs` is at least the time to tomorrow.
+ */
+function practicePreview(c: Card, now: number, dayEnd: number): IntervalPreview {
+  const dueIn = (g: Grade) => (practiceDue(g, c.due, dayEnd) ?? c.due) - now;
+  return {
+    intervals: { 1: "tomorrow", 2: "no change", 3: "no change", 4: "no change" },
+    dueInMsByGrade: { 1: dueIn(1), 2: dueIn(2), 3: dueIn(3), 4: dueIn(4) },
+  };
+}
+
+async function cardView(
+  c: Card,
+  p: Phrase,
+  now: number,
+  neural: boolean,
+  practiceDayEnd: number | null = null,
+): Promise<ReviewCardView> {
   const speech = phraseSpeech(p);
   const { pinyin } = speech;
   const clips = clipUrls(p.id, speech, neural);
@@ -247,13 +289,17 @@ async function cardView(c: Card, p: Phrase, now: number, neural: boolean): Promi
     examples: speech.examples.map((e, i) => ({ ...e, audioUrl: clips.examples[i] ?? null })),
     note: p.note,
     breakdown: breakdownView(p.breakdown, pinyin),
-    ...(await intervalPreview(c, now)),
+    ...(practiceDayEnd === null
+      ? await intervalPreview(c, now)
+      : practicePreview(c, now, practiceDayEnd)),
   };
 }
 
 export interface RoundView {
   id: string;
   finished: boolean;
+  /** A Practice round (§4.4): grades don't reschedule, except Again → tomorrow. */
+  practice: boolean;
   total: number;
   /** Cards not yet reviewed in this round, in round order. */
   cards: ReviewCardView[];
@@ -290,13 +336,20 @@ export async function getRound(
       .filter((x) => x.card.suspendedAt === null && x.phrase.status !== "dropped")
       .map((x) => [x.card.id, x]),
   );
+  const practiceDayEnd = r.practice ? nextDayStart(clock.now, dayOpts(clock)) : null;
   const cards = await Promise.all(
     todo.flatMap((id) => {
       const x = live.get(id);
-      return x ? [cardView(x.card, x.phrase, clock.now, neural)] : [];
+      return x ? [cardView(x.card, x.phrase, clock.now, neural, practiceDayEnd)] : [];
     }),
   );
-  return { id: r.id, finished: r.finishedAt !== null, total: r.cardIds.length, cards };
+  return {
+    id: r.id,
+    finished: r.finishedAt !== null,
+    practice: r.practice,
+    total: r.cardIds.length,
+    cards,
+  };
 }
 
 export interface GradeInput {
@@ -329,9 +382,9 @@ export async function gradeCard(
 ): Promise<GradeResult | null> {
   const now = clock.now;
   const target = alias(card, "target");
-  // One round trip: the card with all its siblings and the phrase, and whether this grade was
-  // already saved (a retry from the client after a lost response).
-  const [rows, saved] = await db.batch([
+  // One round trip: the card with all its siblings and the phrase, whether this grade was
+  // already saved (a retry from the client after a lost response), and whether it's Practice.
+  const [rows, saved, inRound] = await db.batch([
     db
       .select({ card, phrase })
       .from(card)
@@ -346,15 +399,22 @@ export async function gradeCard(
       .select({ id: reviewLog.id })
       .from(reviewLog)
       .where(eq(reviewLog.id, input.reviewId ?? "")),
+    db
+      .select({ practice: round.practice })
+      .from(round)
+      .where(eq(round.id, input.roundId ?? "")),
   ]);
   const row = rows.find((r) => r.card.id === input.cardId);
   if (!row || row.phrase.status === "dropped") return null;
   const { card: c, phrase: p } = row;
-  if (saved.length > 0) {
-    return { dueInMs: c.due - now, ...(await intervalPreview(c, now)) };
-  }
-  const outcome = await reviewCard(c.id, fsrsColumns(c), input.grade, now);
   const dayEnd = nextDayStart(now, dayOpts(clock));
+  const practice = inRound[0]?.practice === true;
+  if (saved.length > 0) {
+    const preview = practice ? practicePreview(c, now, dayEnd) : await intervalPreview(c, now);
+    return { dueInMs: c.due - now, ...preview };
+  }
+  if (practice) return gradePractice(db, c, input, now, dayEnd);
+  const outcome = await reviewCard(c.id, fsrsColumns(c), input.grade, now);
   const siblings = rows.map((r) => r.card);
 
   const writes: BatchItem<"sqlite">[] = [
@@ -419,6 +479,51 @@ export async function gradeCard(
   return { dueInMs: outcome.next.due - now, ...(await intervalPreview(next, now)) };
 }
 
+/**
+ * A Practice grade (§4.4, §10 #113): logged with `source: 'practice'` (Stats' retention and any
+ * FSRS fitting leave these out), the card's FSRS state untouched; Again only moves its due date
+ * to tomorrow if that's sooner. No sibling burying: nothing about the card's schedule changed.
+ */
+async function gradePractice(
+  db: Db,
+  c: Card,
+  input: GradeInput,
+  now: number,
+  dayEnd: number,
+): Promise<GradeResult> {
+  const due = practiceDue(input.grade, c.due, dayEnd);
+  const writes: BatchItem<"sqlite">[] = [
+    db.insert(reviewLog).values({
+      id: input.reviewId ?? newId(),
+      cardId: c.id,
+      rating: input.grade,
+      source: "practice",
+      stateBefore: c.state,
+      roundId: input.roundId,
+      reviewedAt: now,
+      durationMs: input.durationMs,
+      fsrsLog: { due: c.due, ...(due === null ? {} : { moved_to: due }) },
+    }),
+    db
+      .insert(event)
+      .values(
+        eventRow("review", { card_type: c.type, rating: input.grade, source: "practice" }, now),
+      ),
+  ];
+  if (due !== null) writes.push(db.update(card).set({ due }).where(eq(card.id, c.id)));
+  if (input.roundId) {
+    writes.push(
+      db
+        .update(round)
+        .set({ cards: sql`${round.cards} + 1` })
+        .where(eq(round.id, input.roundId)),
+    );
+  }
+  await runBatch(db, writes);
+  const next = { ...c, due: due ?? c.due };
+  return { dueInMs: next.due - now, ...practicePreview(next, now, dayEnd) };
+}
+
 /** Not useful (first sight only): the phrase is dropped and the drop teaches the ranking. */
 export async function markNotUseful(db: Db, cardId: string, clock: Clock): Promise<boolean> {
   const c = await db.query.card.findFirst({ where: eq(card.id, cardId) });
@@ -440,13 +545,19 @@ export async function finishRound(db: Db, roundId: string, clock: Clock): Promis
   if (r.finishedAt === null) {
     await runBatch(db, [
       db.update(round).set({ finishedAt: clock.now }).where(eq(round.id, roundId)),
-      db
-        .insert(event)
-        .values(
-          eventRow("round_finished", { cards: r.cards, ms: clock.now - r.startedAt }, clock.now),
+      db.insert(event).values(
+        eventRow(
+          "round_finished",
+          {
+            cards: r.cards,
+            ms: clock.now - r.startedAt,
+            ...(r.practice ? { practice: true } : {}),
+          },
+          clock.now,
         ),
+      ),
     ]);
-    loaded.finishedRoundToday = true;
+    if (!r.practice) loaded.finishedRoundToday = true;
   }
   return todayFrom(loaded, clock);
 }

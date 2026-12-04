@@ -16,7 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { finishRoundAction, gradeAction, notUsefulAction } from "@/app/actions";
-import { LearnMoreButton, NewToday, StartButton } from "@/components/start-button";
+import { LearnMoreButton, NewToday, PracticeButton, StartButton } from "@/components/start-button";
 import { startRoundAction } from "@/app/actions";
 import { Ruby } from "@/components/ruby";
 import { say } from "@/lib/audio";
@@ -47,6 +47,8 @@ interface Props {
   total: number;
   initialCards: ReviewCardView[];
   session: SessionConfig;
+  /** A Practice round (§4.4): labelled as such, with its own done screen. */
+  practice?: boolean;
 }
 
 interface Restored {
@@ -101,6 +103,7 @@ function RoundSession({
   total,
   initialCards,
   session,
+  practice = false,
   resend,
 }: Props & { resend: PendingSave[] }) {
   const router = useRouter();
@@ -162,6 +165,7 @@ function RoundSession({
           learnMore: 0,
           newToday: { introduced: 0, target: 0 },
           keepGoing: false,
+          practice: 0,
         },
       );
     });
@@ -323,7 +327,7 @@ function RoundSession({
   );
 
   if (finished || !current) {
-    return <RoundDone today={finished} alert={saveAlert} />;
+    return <RoundDone today={finished} alert={saveAlert} practice={practice} />;
   }
 
   const position = Math.min(index + 1, cards.length);
@@ -340,6 +344,7 @@ function RoundSession({
           ✕
         </Link>
         <span data-testid="progress">
+          {practice ? "Practice · " : ""}
           {position} / {Math.max(total, cards.length)}
         </span>
         <div className="relative">
@@ -577,7 +582,15 @@ function KeepGoing({ today }: { today: Today }) {
   );
 }
 
-function RoundDone({ today, alert }: { today: Today | null; alert: ReactNode }) {
+function RoundDone({
+  today,
+  alert,
+  practice = false,
+}: {
+  today: Today | null;
+  alert: ReactNode;
+  practice?: boolean;
+}) {
   const status = today?.status;
   if (today?.keepGoing && status?.kind === "done") {
     return (
@@ -598,7 +611,9 @@ function RoundDone({ today, alert }: { today: Today | null; alert: ReactNode }) 
       ) : (
         <>
           <p className="text-3xl font-semibold text-primary" data-testid="done-for-today">
-            {doneHeading(status?.kind === "done" ? status.another : (status?.workload ?? null))}
+            {practice
+              ? "✓ Practice done"
+              : doneHeading(status?.kind === "done" ? status.another : (status?.workload ?? null))}
           </p>
           {status?.kind === "done" && status.another ? (
             <StartButton primary={false} label={anotherRoundLabel(status.another)} />
@@ -606,6 +621,7 @@ function RoundDone({ today, alert }: { today: Today | null; alert: ReactNode }) 
             <StartButton primary={false} label={anotherRoundLabel(status.workload)} />
           ) : null}
           {today.learnMore > 0 ? <LearnMoreButton n={today.learnMore} /> : null}
+          {today.practice > 0 ? <PracticeButton n={today.practice} /> : null}
           {today.newToday.introduced > 0 ? (
             <NewToday {...today.newToday} limitReached={today.learnMore > 0} />
           ) : null}

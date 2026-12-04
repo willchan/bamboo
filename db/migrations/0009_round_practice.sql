@@ -1,0 +1,1 @@
+ALTER TABLE `round` ADD `practice` integer DEFAULT false NOT NULL;

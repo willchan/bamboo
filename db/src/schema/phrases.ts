@@ -15,7 +15,8 @@ export type CardType = (typeof CARD_TYPES)[number];
 export const TURN_KINDS = ["decode", "say", "errand", "other"] as const;
 export type TurnKind = (typeof TURN_KINDS)[number];
 
-export const REVIEW_SOURCES = ["session", "already_know", "asked_again"] as const;
+/** `practice`: a Practice round's grade, which doesn't reschedule the card (DESIGN §4.4). */
+export const REVIEW_SOURCES = ["session", "already_know", "asked_again", "practice"] as const;
 export type ReviewSource = (typeof REVIEW_SOURCES)[number];
 
 /** One example sentence for a term (verbatim from Gemini for imports; typed by Will by hand). */
@@ -171,9 +172,13 @@ export const card = sqliteTable(
 export type Card = typeof card.$inferSelect;
 export type NewCard = typeof card.$inferInsert;
 
-/** A review round (DESIGN §4.4). `card_ids` is the round as built; `cards` counts reviews done. */
+/**
+ * A review round (DESIGN §4.4). `card_ids` is the round as built; `cards` counts reviews done.
+ * `practice`: a Practice round (known cards, no rescheduling), not a daily round.
+ */
 export const round = sqliteTable("round", {
   id: text("id").primaryKey(),
+  practice: integer("practice", { mode: "boolean" }).notNull().default(false),
   startedAt: integer("started_at").notNull(),
   finishedAt: integer("finished_at"),
   cards: integer("cards").notNull().default(0),

@@ -38,7 +38,8 @@ async function recentRoundStarts(db: Db, clock: Clock): Promise<number[]> {
   const rows = await db
     .select({ startedAt: round.startedAt })
     .from(round)
-    .where(and(isNotNull(round.finishedAt), gte(round.startedAt, from)));
+    // Practice rounds (§4.4) are extra time, not when the day's round usually happens.
+    .where(and(isNotNull(round.finishedAt), gte(round.startedAt, from), eq(round.practice, false)));
   return rows.map((r) => r.startedAt);
 }
 

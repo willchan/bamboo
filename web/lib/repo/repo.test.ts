@@ -2,6 +2,7 @@ import { card, createTestDb, event, phrase, reviewLog, round, type Db } from "@b
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../config";
+import { nextDayStart } from "../domain/day";
 import { PhraseInput, type PhraseInputRaw } from "../domain/phrase";
 import { frequencyPoints } from "../domain/queue";
 import {
@@ -434,6 +435,82 @@ describe("rounds", () => {
     // A new day: back to the normal cap, no Learn more while it has room.
     const tomorrow = await getToday(db, clock(T0 + 24 * 60 * MIN));
     expect(tomorrow.learnMore).toBe(0);
+  });
+
+  it("Practice: known cards when nothing's due; only Again moves a card, and it's not the day's round", async () => {
+    const DAY = 24 * 60 * MIN;
+    for (let i = 0; i < 3; i++) await add({ hanzi: HANZI[i] });
+    const first = (await startRound(db, clock()))!;
+    for (const c of (await getRound(db, first, clock()))!.cards) {
+      await gradeCard(
+        db,
+        { roundId: first, cardId: c.cardId, grade: 3, source: "session", durationMs: null },
+        clock(),
+      );
+    }
+    await finishRound(db, first, clock());
+    // Same evening: just graded, so nothing to practise yet.
+    expect((await getToday(db, clock(T0 + MIN))).practice).toBe(0);
+
+    // The next evening: nothing due (Good graduated them), three known cards to practise.
+    const day2 = T0 + DAY;
+    const today = await getToday(db, clock(day2));
+    expect(today.status).toEqual({ kind: "done", another: null });
+    expect(today.practice).toBe(3);
+    // Without asking, still nothing to do.
+    expect(await startRound(db, clock(day2))).toBeNull();
+
+    const pr = (await startRound(db, clock(day2), { practice: true }))!;
+    const view = (await getRound(db, pr, clock(day2)))!;
+    expect(view.practice).toBe(true);
+    expect(view.cards).toHaveLength(3);
+    expect(view.cards[0]!.intervals).toEqual({
+      1: "tomorrow",
+      2: "no change",
+      3: "no change",
+      4: "no change",
+    });
+    const [a, b] = view.cards as [(typeof view.cards)[0], (typeof view.cards)[0]];
+    const before = Object.fromEntries((await db.select().from(card)).map((c) => [c.id, c]));
+
+    const good = (await gradeCard(
+      db,
+      { roundId: pr, cardId: a.cardId, grade: 3, source: "session", durationMs: null },
+      clock(day2),
+    ))!;
+    const again = (await gradeCard(
+      db,
+      { roundId: pr, cardId: b.cardId, grade: 1, source: "session", durationMs: null },
+      clock(day2),
+    ))!;
+    const after = Object.fromEntries((await db.select().from(card)).map((c) => [c.id, c]));
+    // Good: the card's FSRS state is untouched.
+    expect(after[a.cardId]).toEqual(before[a.cardId]);
+    expect(good.dueInMs).toBe(before[a.cardId]!.due - day2);
+    // Again: only the due date moves, to the start of tomorrow's household day.
+    const tomorrowStart = nextDayStart(day2, { timeZone: clock().timeZone });
+    expect(after[b.cardId]).toEqual({ ...before[b.cardId], due: tomorrowStart });
+    expect(again.dueInMs).toBe(tomorrowStart - day2);
+    expect(
+      (await db.select().from(reviewLog).where(eq(reviewLog.roundId, pr))).map((l) => l.source),
+    ).toEqual(["practice", "practice"]);
+
+    const done = (await finishRound(db, pr, clock(day2 + MIN)))!;
+    expect((await db.select().from(round).where(eq(round.id, pr)))[0]!.finishedAt).toBe(day2 + MIN);
+    // Graded today: left out of the next Practice round, so one card is left.
+    expect(done.practice).toBe(1);
+    // A Practice round isn't the day's round: a new phrase still makes Today offer Start.
+    await add({ hanzi: HANZI[5] }, day2 + MIN);
+    const withNew = await getToday(db, clock(day2 + 2 * MIN));
+    expect(withNew.status.kind).toBe("start");
+    expect(withNew.practice).toBe(0);
+    // A stale Practice button gives an ordinary round once something is due.
+    const stale = (await startRound(db, clock(day2 + 2 * MIN), { practice: true }))!;
+    expect((await getRound(db, stale, clock(day2 + 2 * MIN)))!.practice).toBe(false);
+
+    // The day after, the card he missed is due in the ordinary round.
+    const day3 = (await getToday(db, clock(tomorrowStart + 10 * 60 * MIN))).status;
+    expect(day3).toMatchObject({ kind: "start", workload: { due: 1 } });
   });
 
   it("Keep going: with a backlog, the next round leads with new cards until the target", async () => {

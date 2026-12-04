@@ -148,6 +148,11 @@ words; characters still help. He already talks to his household's **OpenClaw** a
   end of a round offer a button that starts a round with up to 3 more new cards (plus anything
   due), for today only; he can tap it again later. It's opt-in because each new card adds reviews
   on the days after, and the daily limit stays the default.
+- **Practice**: when there's no ordinary round left (nothing due, no new card allowed), Today and
+  the end of a round offer "Practice N known cards": a round of up to 10 cards he already knows,
+  the weakest first, skipping any he answered today. It doesn't change the schedule: Good, Hard
+  and Easy leave the card where it was, and Again brings it back in tomorrow's round. It isn't the
+  day's round (the reminder and Stats ignore it), so he can do it as often as he likes.
 - A card's front is just the prompt; tap it or the **Show** button to see the answer.
 - Phrases are added and edited on a **Phrases** page; **Up next** shows the ranked queue with
   Move to top and Remove.

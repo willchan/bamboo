@@ -11,6 +11,8 @@ import {
   introducedSince,
   isFirstSight,
   newTodayLabel,
+  practiceDue,
+  practiceRound,
   reinsertIndex,
   seededShuffle,
   siblingsToBury,
@@ -328,6 +330,7 @@ const W0 = {
   learnMore: 0,
   newToday: { introduced: 0, target: 3 },
   keepGoing: false,
+  practice: 0,
 };
 
 describe("workload and done-for-today", () => {
@@ -344,6 +347,7 @@ describe("workload and done-for-today", () => {
       learnMore: 0,
       newToday: { introduced: 1, target: 3 },
       keepGoing: false,
+      practice: 0,
     });
   });
 
@@ -502,5 +506,62 @@ describe("end-of-round wording", () => {
   it("new-today drops the target unless the limit is reached", () => {
     expect(newTodayLabel(25, 30, false)).toBe("25 new today");
     expect(newTodayLabel(30, 30, true)).toBe("30 new today (daily limit)");
+  });
+});
+
+describe("Practice (known cards, no rescheduling)", () => {
+  // Reviewed `ago` before now, due `ahead` after now.
+  const known = (ago: number, ahead: number, o: Partial<SchedCard> = {}) =>
+    review(ahead, { lastReview: NOW - ago, ...o });
+
+  it("is offered only when an ordinary round would be empty", () => {
+    const k = known(DAY, 3 * DAY);
+    expect(workload(NOW, state({ activeCards: [k] }), { dayEnd: DAY_END }).practice).toBe(1);
+    const due = review(-HOUR);
+    const w = workload(NOW, state({ activeCards: [k, due] }), { dayEnd: DAY_END });
+    expect(w.roundCards).toBe(1);
+    expect(w.practice).toBe(0);
+  });
+
+  it("puts the weakest first: furthest through its interval, then most lapses", () => {
+    const fresh60 = known(DAY, 59 * DAY); // 1/60 through
+    const late2 = known(1.5 * DAY, 0.5 * DAY); // 3/4 through
+    const half = known(5 * DAY, 5 * DAY, { lapses: 0 }); // 1/2 through
+    const halfLapsed = known(5 * DAY, 5 * DAY, { lapses: 2 });
+    const slots = practiceRound(NOW, state({ activeCards: [fresh60, half, late2, halfLapsed] }), {
+      dayEnd: DAY_END,
+    });
+    expect(ids(slots)).toEqual([late2.id, halfLapsed.id, half.id, fresh60.id]);
+  });
+
+  it("leaves out new, learning, buried and already-graded-today cards, one card per phrase", () => {
+    const a = known(DAY, DAY);
+    const sibling = known(DAY, DAY, { phraseId: a.phraseId });
+    const gradedToday = known(HOUR, 3 * DAY);
+    const buried = known(DAY, DAY, { buriedUntil: DAY_END });
+    const st = state({
+      activeCards: [
+        a,
+        sibling,
+        gradedToday,
+        buried,
+        card({ state: State.Learning, due: NOW + DAY }),
+        card({ state: State.New, due: NOW + DAY }),
+      ],
+      reviewedToday: new Set([gradedToday.id]),
+    });
+    expect(ids(practiceRound(NOW, st, { dayEnd: DAY_END }))).toEqual([a.id]);
+  });
+
+  it("holds at most a round's worth", () => {
+    const many = Array.from({ length: 15 }, () => known(DAY, 3 * DAY));
+    const slots = practiceRound(NOW, state({ activeCards: many }), { dayEnd: DAY_END });
+    expect(slots).toHaveLength(config.session.roundSize);
+  });
+
+  it("moves only an Again, and only to tomorrow", () => {
+    expect(practiceDue(1, DAY_END + 9 * DAY, DAY_END)).toBe(DAY_END);
+    expect(practiceDue(1, DAY_END, DAY_END)).toBeNull();
+    for (const g of [2, 3, 4]) expect(practiceDue(g, DAY_END + 9 * DAY, DAY_END)).toBeNull();
   });
 });

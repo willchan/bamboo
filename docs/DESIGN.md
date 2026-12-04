@@ -132,14 +132,15 @@ candidate table. A phrase waits in the queue (`queued`) until it's introduced.
 | `created_at` | int | |
 
 **`review_log`**: append-only. `id`, `card_id`, `rating` (1–4), `source`
-(`'session' | 'already_know' | 'asked_again'`), `state_before` (the card's FSRS state before
+(`'session' | 'already_know' | 'asked_again' | 'practice'`; `practice` is a Practice round's
+grade, which doesn't reschedule the card, §4.4), `state_before` (the card's FSRS state before
 this review: "new cards introduced today" counts `state_before = 0`), `round_id` null (fk
 `round`; a reload resumes the round without the cards already graded in it), `reviewed_at`,
 `duration_ms` null, `fsrs_log` json (the ts-fsrs review log, dates as ms).
 
-**`round`**: `id`, `started_at`, `finished_at` null, `cards` int (reviews done in it),
-`card_ids` json (the round as built). Used for the daily goal, stats and the reminder time
-(§4.9).
+**`round`**: `id`, `practice` bool (a Practice round, §4.4; default false), `started_at`,
+`finished_at` null, `cards` int (reviews done in it), `card_ids` json (the round as built). Used
+for the daily goal, stats and the reminder time (§4.9), which all leave Practice rounds out.
 
 ### 2.2 Imports and turns
 
@@ -394,6 +395,24 @@ for new cards. Then, once a round is finished:
 The first round of the day stays an ordinary one (due cards first): it's the daily goal, and the
 reminder and "Done for today" still count it. Today and the round's end show **N of 30 new
 today** (`Workload.newToday`) once a card has been introduced or Keep going is on.
+
+**Practice** (§10 #113): once an ordinary round would be empty (nothing due, no new card
+allowed), Today and the round's end offer **Practice N known cards** (`Workload.practice`; Start
+with `practice=1`, granted by the engine only while that holds, so a stale button gives an
+ordinary round). `practiceRound` picks up to `roundSize` Review-state cards of `active` phrases,
+not buried and not graded today (any round), one per phrase, weakest first: furthest through their
+current interval (`(now − last_review) / (due − last_review)`; FSRS puts `due` where recall hits
+the desired retention, so this ranks weakness across interval lengths), then most lapses. In a
+Practice round (`round.practice`):
+
+- a grade is logged with `source: 'practice'` and leaves the card's FSRS state alone (Stats'
+  retention and any FSRS fitting skip these); **Again** only moves `due` to the start of the next
+  household day if that's sooner (`practiceDue`), so a forgotten card is in tomorrow's round;
+- no sibling burying, and no in-round repeat (every `dueInMs` is at least to tomorrow);
+- the grade buttons read "tomorrow" / "no change", the header "Practice · 1 / N", the end
+  "✓ Practice done";
+- a finished Practice round doesn't meet the daily goal, and Stats' practice days and the
+  reminder's median (§4.9) leave it out.
 
 **First sight of a new card** shows, besides the grades:
 
@@ -1557,7 +1576,7 @@ full-screen.
 
 - **Today** (`/`): "1 round · N due · M new", **Start**, or "✓ Done for today" (plus "Another
   round (N due)" when more is waiting, §4.4); **Learn N more** once today's new cards are used up
-  and more are waiting (§4.4); "⏳ N questions waiting for the Mac worker (last
+  and more are waiting (§4.4); **Practice N known cards** when no ordinary round is left (§4.4); "⏳ N questions waiting for the Mac worker (last
   seen …)" when jobs are queued or leased and no heartbeat came in the last
   `worker.offlineAfterMinutes` (25; the worker beats every 10).
 - **Review** (`/review/[id]`): one card at a time. **Start** is a server action that builds the
@@ -2032,7 +2051,7 @@ remote-database writes. Ported from PandaBase (its PRs #41, #47, #50, #52).
   (`web/scripts/seed-data.ts`, synthetic only), signed in through `DEV_AUTH_BYPASS` as the fake
   `dev@example.com`. Its own build directory (`.next-seeded`, `NEXT_DIST_DIR`), so it runs beside
   `pnpm dev`. Real-service secrets are set to `""`, which Next keeps over any `.env` file.
-- The seed is relative to *now*: review cards due now, five phrases introduced a few minutes ago
+- The seed is relative to *now*: review cards due now, three known cards due in a few days (Practice), five phrases introduced a few minutes ago
   (rated Again, so on their learning step), six new phrases waiting in Up next, two retired frames (`dropped`), finished rounds and reviews on past days (Stats), three imports
   with turns, extraction events and one failed job (Imports), and a recent worker heartbeat.
   `pnpm db:seed` adds the same data to `db/dev.db`.
@@ -2237,6 +2256,7 @@ bamboo/
 | 110 | A ⋯ menu on every review card: **Edit phrase** (same tab, back to the round) and **Not useful** at any time, logged `via: "review"`; first-sight Not useful / Already know stay (amends #8) | Will's iPhone feedback (Nov 2026): a card that turned out not to be worth keeping after a few reviews could only be dropped from Phrases, outside the round, and a wrong translation couldn't be fixed from the card. A separate `via` keeps Stats' Not useful rate a first-sight ranking measure. A new tab would open Safari from the installed PWA, so Edit navigates in place; nothing is lost because pending saves drain first and the round resumes from the server |
 | 111 | **Approved (Will, 2026-11-25); details settled by T1 (same day); built in T2:** neural TTS (Azure AI Speech, `zh-CN`) replaces Web Speech as the primary audio, from SSML that pins readings to the displayed pinyin; clips are made by the engine, stored in Turso by content key, with Web Speech as the fallback. Voice `zh-CN-XiaoyiNeural`, every syllable pinned to the displayed reading, slow replay by `playbackRate` (§6.1; PLAN-done › T1, PLAN › T2) | The device voice is given only hanzi and chooses polyphone readings itself, so audio can contradict the card (长了 spoken cháng); Web Speech can't take a reading. A homophone respelling table was rejected as a context rule in disguise that can't cover every reading. Azure's `zh-CN` `sapi` phonemes are pinyin with tone digits; the cost fits the free tier. T1 listening: pinned clips said the displayed reading and sounded natural; polyphone-only was equally good, so the simpler every-syllable rule won |
 | 112 | Inside a multi-character phrase's span, an example takes the phrase's whole displayed reading, not only the syllables the merge or override settled; a single-character phrase keeps #106's settled-only rule, and 一/不 keep the sentence's sandhi unless settled (`examplePinyin`, §5.5.3). Display-only, no schema change | #107 merges each example on its own, so a polyphone the phrase kept from the dictionary (吐 tǔ) could come out differently in the example (tù) when its own merge chose the other valid reading, and the card read two ways. A multi-character phrase is one word wherever it appears, so its reading is the card's; a single character may belong to another word in the sentence. If the phrase's reading is the wrong one, Will's override now fixes both |
+| 113 | **Practice**: when no ordinary round is left, a round of up to 10 known (Review) cards not graded today, weakest first (furthest through their interval, then lapses); its grades don't reschedule, except Again, which makes the card due tomorrow; it doesn't count as the day's round (goal, Stats, reminder) | Will, on an "All caught up" evening with time to spare, had nothing to do: Another round needs due cards and Learn more needs queued phrases. Of three options he chose this one over reviewing ahead (FSRS early reviews: each counts for less, and they empty the next days' rounds, working against the one-round habit and the reminder) and an unrecorded drill (loses the signal that a card is forgotten). Grades go to `review_log` as `source: 'practice'` so nothing that reads FSRS history mistakes them for scheduled reviews. Interval fraction instead of computed retrievability: it needs no FSRS-version-specific curve and ranks the same way |
 
 ## Appendix A — Synthetic fixtures
 
