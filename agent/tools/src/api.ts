@@ -123,9 +123,13 @@ export class Api {
     return (await this.call("POST", "/api/turns", TutorTurnResponse, body))!;
   }
 
+  /** Finished imports to reply to, and engine alerts to post (§10 #118). */
   async notifications() {
-    return (await this.call("GET", "/api/agent/notifications", NotificationsResponse))!
-      .notifications;
+    return (await this.call("GET", "/api/agent/notifications", NotificationsResponse))!;
+  }
+
+  async markAlertDelivered(alertId: string): Promise<void> {
+    await this.call("POST", `/api/agent/alerts/${encodeURIComponent(alertId)}/delivered`, null, {});
   }
 
   async markNotified(importId: string): Promise<void> {

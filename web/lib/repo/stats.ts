@@ -15,6 +15,7 @@ import {
   type Rate,
   type Week,
 } from "../domain/stats";
+import { ttsHealth } from "./alerts";
 import type { Clock } from "./review";
 
 export interface StatsView {
@@ -26,6 +27,8 @@ export interface StatsView {
   pinyin: PinyinDisagreements;
   queueSize: number;
   lastHeartbeatAt: number | null;
+  /** Neural TTS is broken (§6.1, §10 #118): cards are on Web Speech since this time. */
+  voiceFallbackSince: number | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -36,7 +39,7 @@ export async function getStats(db: Db, clock: Clock): Promise<StatsView> {
   const weeks = recentWeeks(clock.now, opts);
   const from = weeks[weeks.length - 1]!.start;
 
-  const [rounds, reviews, events, [queued], [beat]] = await Promise.all([
+  const [rounds, reviews, events, [queued], [beat], tts] = await Promise.all([
     db
       .select({ finishedAt: round.finishedAt })
       .from(round)
@@ -72,6 +75,7 @@ export async function getStats(db: Db, clock: Clock): Promise<StatsView> {
       .select({ at: max(event.at) })
       .from(event)
       .where(eq(event.type, "worker_heartbeat")),
+    ttsHealth(db, clock.now),
   ]);
 
   const ofType = (t: string) => events.filter((e) => e.type === t).map((e) => e.data);
@@ -109,5 +113,6 @@ export async function getStats(db: Db, clock: Clock): Promise<StatsView> {
     pinyin: pinyinDisagreements(ofType("pinyin_disagreement")),
     queueSize: queued?.n ?? 0,
     lastHeartbeatAt: beat?.at ?? null,
+    voiceFallbackSince: tts.state === "broken" ? tts.brokenSince : null,
   };
 }

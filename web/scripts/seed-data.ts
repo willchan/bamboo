@@ -568,6 +568,20 @@ async function seedCapture(db: Db, now: number): Promise<void> {
     }
   }
   await db.insert(event).values(eventRow("worker_heartbeat", {}, now - 5 * MIN));
+  // A neural TTS outage (§10 #118), so Stats shows the device-fallback line: one ok clip, then
+  // 401s (a wrong key) for the last few hours.
+  const synth = (ok: boolean, at: number) =>
+    eventRow(
+      "tts_synth",
+      { chars: 120, ms: 300, ok, warm: false, ...(ok ? {} : { status: 401 }) },
+      at,
+    );
+  await db
+    .insert(event)
+    .values([
+      synth(true, now - 26 * 60 * MIN),
+      ...[3, 2, 1].map((h) => synth(false, now - h * 60 * MIN)),
+    ]);
 }
 
 /** Seed `db` (already migrated) relative to `now`. Returns how many phrases were added. */

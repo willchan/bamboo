@@ -85,6 +85,13 @@
       "when": 1796411393154,
       "tag": "0011_requeue_transient_pinyin",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796451403044,
+      "tag": "0012_alert",
+      "breakpoints": true
     }
   ]
 }

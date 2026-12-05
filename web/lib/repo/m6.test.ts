@@ -214,7 +214,27 @@ describe("getStats", () => {
     expect(s.retention.rate).toBeNull();
     expect(s.notUseful.all.rate).toBeNull();
     expect(s.lastHeartbeatAt).toBeNull();
+    expect(s.voiceFallbackSince).toBeNull();
     expect(s.weeks.every((w) => w.practiceDays === 0)).toBe(true);
+  });
+
+  it("shows the voice on device fallback while neural TTS is broken (§10 #118)", async () => {
+    const synth = (ok: boolean, at: number) =>
+      db
+        .insert(event)
+        .values(
+          eventRow(
+            "tts_synth",
+            { chars: 100, ms: 40, ok, warm: false, ...(ok ? {} : { status: 401 }) },
+            at,
+          ),
+        );
+    await synth(true, la(20, 18));
+    await synth(false, la(20, 19));
+    await synth(false, la(20, 20));
+    expect((await getStats(db, clock(la(20, 22)))).voiceFallbackSince).toBe(la(20, 19));
+    await synth(true, la(20, 21));
+    expect((await getStats(db, clock(la(20, 22)))).voiceFallbackSince).toBeNull();
   });
 
   it("counts a real graded round", async () => {

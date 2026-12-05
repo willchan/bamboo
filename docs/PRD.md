@@ -289,6 +289,11 @@ in the source; a wrong meaning that slips through shows up as "Not useful". It a
 queue size and when the Mac worker was last seen, and (from H4) how often Bamboo's and Gemini's
 pinyin disagreed and how each disagreement was settled.
 
+When the neural voice is failing (every request rejected, e.g. a wrong Azure key), the cards
+quietly fall back to the device voice, which can misread polyphones. So Bamboo says so: one
+message in `#bamboo` when it breaks and one when it's back (within about an hour, counts only),
+and a "Voice: Device fallback" line at the top of Stats while it lasts.
+
 ## 7. Non-goals (MVP)
 
 - **Cantonese** (deferred; see ROADMAP).

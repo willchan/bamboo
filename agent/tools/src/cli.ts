@@ -362,8 +362,11 @@ async function cmdReplies(args: readonly string[], deps: Deps): Promise<CliResul
     const { settings, client } = automationClient(deps);
     const now = automationCtx(deps).now();
     if (!repliesDue(deps.env, now)) return NO_REPLY;
-    const notes = await client.notifications();
-    recordPoll(deps.env, now, notes.length);
+    const { notifications: notes, alerts } = await client.notifications();
+    recordPoll(deps.env, now, notes.length + alerts.length);
+    // Engine alerts (neural TTS broken or back, §10 #118) have no message to reply to: they're
+    // printed, and OpenClaw announces them to #bamboo. Marked first, as imports are.
+    for (const a of alerts) await client.markAlertDelivered(a.alert_id);
     const discord = discordOf(deps);
     const unplaced: Notification[] = [];
     const failed: string[] = [];
@@ -383,7 +386,10 @@ async function cmdReplies(args: readonly string[], deps: Deps): Promise<CliResul
     }
     if (failed.length)
       throw new Error(`couldn't post ${failed.length} of ${notes.length} replies: ${failed[0]}`);
-    return repliesText(unplaced, settings.config?.discord.guild_id);
+    const text = repliesText(unplaced, settings.config?.discord.guild_id);
+    if (alerts.length === 0) return text;
+    const alertText = alerts.map((a) => a.text).join("\n\n");
+    return text === NO_REPLY ? alertText : `${alertText}\n\n${text}`;
   });
 }
 
