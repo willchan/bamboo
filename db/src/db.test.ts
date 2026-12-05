@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,6 +19,21 @@ describe("migrations", () => {
       .onConflictDoUpdate({ target: setting.key, set: { value: "false" } });
     const rows = await db.select().from(setting).where(eq(setting.key, "nudge_enabled"));
     expect(rows).toEqual([{ key: "nudge_enabled", value: "false" }]);
+  });
+
+  // Turso's server parser is stricter than the local SQLite the tests run on: it rejected 0011's
+  // `HAVING` without `GROUP BY` ("near HAVING: syntax error") and failed the prod build.
+  it("use no HAVING without GROUP BY, which Turso's parser rejects", () => {
+    const bad = readdirSync(MIGRATIONS_FOLDER)
+      .filter((f) => f.endsWith(".sql"))
+      .flatMap((f) =>
+        readFileSync(join(MIGRATIONS_FOLDER, f), "utf8")
+          .split("--> statement-breakpoint")
+          .map((s) => s.replace(/--[^\n]*/gu, ""))
+          .filter((s) => /\bHAVING\b/iu.test(s) && !/\bGROUP\s+BY\b/iu.test(s))
+          .map(() => f),
+      );
+    expect(bad).toEqual([]);
   });
 });
 
