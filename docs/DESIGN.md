@@ -1957,8 +1957,13 @@ or weight changes. This is the same practice as PandaBase's diagnostics playbook
   `ops/worker.env.example` (an existing file is never overwritten or printed; its mode is reset
   to 600); renders the LaunchAgent `ops/launchd/com.bamboo.worker.plist` into
   `~/Library/LaunchAgents/` (repo, home, `node` path, env-file path and log dir filled in; no
-  secret in it) and loads it with `launchctl bootstrap gui/<uid>`, re-loading only when the
+  secret in it) and loads it with `launchctl bootstrap`, re-loading only when the
   rendered plist changed. While `WORKER_API_TOKEN` is empty it stops before loading and says so.
+  The launchd domain (printed) is the one the job is already loaded in, `gui/<uid>` then
+  `user/<uid>`; if it's in neither, `gui/<uid>`, falling back to `user/<uid>` when launchd
+  answers "125: Domain does not support specified action" (over `ssh agent` with no GUI login
+  session). `LAUNCHD_DOMAIN` forces one, with no fallback (§10 #117). Each load or restart writes
+  HEAD to `~/.config/bamboo/worker.commit`.
   The plist runs `node --import tsx src/main.ts` in `worker/` directly, not through pnpm, so
   launchd's SIGTERM reaches the worker (§10 #38); `KeepAlive`, `ThrottleInterval` 30 s,
   `ExitTimeOut` 300 s (room to finish a job), logs to `~/Library/Logs/bamboo/worker.log`. The
@@ -2014,7 +2019,8 @@ the nudge, an alert, an import with no post): `bamboo-replies`
 - `make mac-update` (as `openclaw-agent`) runs `git pull --ff-only`,
   `pnpm install --frozen-lockfile`, then `worker-install` again: it reloads the LaunchAgent if
   the plist changed, and otherwise `launchctl kickstart -k`s the worker only if the pull brought
-  new commits. `worker.env` is never touched. Then it runs `make agent-install` (a no-op when
+  new commits, HEAD differs from `worker.commit` (an earlier run pulled but failed before the
+  restart), or `KICKSTART=1`. `worker.env` is never touched. Then it runs `make agent-install` (a no-op when
   nothing changed), whose `agent-check` flags a pulled `SKILL.md` change the serving agent's
   `AGENTS.md` doesn't have yet (a dedicated agent's is rewritten in the same run).
 
@@ -2300,6 +2306,7 @@ bamboo/
 | 114 | **Undo** the round's latest grade, one step, from a visible ↶ in the review header (and the done screen, which reopens the round); the grade's `review_log` row and events are deleted and its snapshot restored, rather than appending a correcting row | Will's iPhone feedback (Dec 2026): a wrong tap on a grade couldn't be fixed. A visible control, not the ⋯ menu (his call). Deleting keeps every reader of `review_log` (Stats, today's introductions, a round's resume, FSRS history) right with no new filter; a mistaken tap isn't a review worth keeping. The snapshot is stored with the grade, so undo doesn't depend on replaying FSRS. Amends #24/#77's "append-only" for this one case |
 | 115 | Rule 2 admits neutral tones: Gemini's syllable that is the neutral tone of a valid reading is a dispute for the referee even when pinyin-pro doesn't list it (`refereeOptions` is the validity test, in `disputedSlots`, `mergeReading` and `applySources`); a non-neutral unlisted reading still loses with no call. Stored pinyin is a valid dictionary reading or its neutral tone, chosen by the referee (amends §5.5.3's "Rule 2 is literal") | pinyin-pro's `multiple: true` lists only the full tone for many everyday words' second syllable (害 in 厉害, 西 in 东西, 诉 in 告诉, 楚 in 清楚, 方 in 地方), so Gemini's correct lì hai was rejected without a call and the card read lì hài. The referee's options already included the neutral tones; only rule 2 blocked it. A blanket "neutral always wins" was rejected: 东西 dōngxī (east and west) and other full-tone readings need context, which the referee has. Cost: a referee call for each such word, within the job's existing two requests. Existing stored readings change only when a pinyin job runs for them; no backfill |
 | 116 | A `pinyin` attempt that fails because Gemini is unavailable isn't an attempt: the worker reports `released` (new `CompleteRequest` status) and the engine requeues it with `attempt - 1` | 25 of 422 pinyin jobs ended `failed` after 3 attempts, all from 503s, timeouts or the daily quota, so their phrases kept the dictionary reading for good (e.g. a structural 得 as dé). Gemini being down says nothing about the job. Counting stays for real failures (invalid result, refusal, lease expiry) so a bad job still ends. Expand-compatible: an old worker keeps sending `failed`; the engine deploys first. A data migration requeues the existing transient failures. Extract jobs unchanged (they fall back to Ollama). The 2026-12-04 "daily quota used up" right after a timeout was not a bug: the limiter counts every request sent, retries and timeouts included, against the free key's 20 a day; only Google's per-day 429 or that count sets the state. | Not adding a retry cap for releases: Gemini's rest (10 min) and the quota wait already pace claims |
+| 117 | `worker-install` uses the launchd domain the worker is loaded in (`gui/<uid>`, then `user/<uid>`), bootstraps a new one in `gui/<uid>` and falls back to `user/<uid>` on launchd's "125: Domain does not support specified action"; `mac-update` restarts the worker whenever HEAD differs from the commit it was last started on (`~/.config/bamboo/worker.commit`) | On 2026-12-05 `make mac-update` over `ssh agent` pulled, then failed to bootstrap in `gui/<uid>` (no GUI login session for `openclaw-agent`), so the worker kept running old code and `agent-install` never ran; a re-run saw no new commits and only printed "kept". Checking the loaded domain first keeps a job loaded by an earlier `LAUNCHD_DOMAIN=user/<uid>` run where it is; the stamp makes a restart survive a failed run. `LAUNCHD_DOMAIN` still forces a domain, without the fallback, so a forced choice is never second-guessed | Always using `user/<uid>`: a `gui/` session, when there is one, is where an automatic-login account's agents normally live |
 
 ## Appendix A — Synthetic fixtures
 

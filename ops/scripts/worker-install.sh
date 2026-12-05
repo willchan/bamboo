@@ -7,6 +7,8 @@
 #   3. the LaunchAgent ops/launchd/com.bamboo.worker.plist rendered into ~/Library/LaunchAgents
 #      and (re)loaded only when it changed. It isn't loaded while WORKER_API_TOKEN is empty.
 #   KICKSTART=1 restarts an unchanged, loaded worker (mac-update uses it after a pull).
+# The launchd domain is the one the worker is already loaded in (lib.sh; LAUNCHD_DOMAIN forces
+# one), and it's printed. A load or restart records HEAD in ~/.config/bamboo/worker.commit.
 set -euo pipefail
 # shellcheck source=ops/scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -52,10 +54,12 @@ fi
 
 is_loaded=0
 if command -v launchctl >/dev/null 2>&1 && loaded; then is_loaded=1; fi
+note "launchd domain: $DOMAIN ($DOMAIN_FROM)"
 if [ -f "$PLIST" ] && [ "$(cat "$PLIST")" = "$rendered" ] && [ "$is_loaded" = 1 ]; then
   if [ "${KICKSTART:-0}" = 1 ]; then
     run launchctl kickstart -k "$DOMAIN/$LABEL"
-    info "restarted $LABEL (it finishes its current job first)"
+    stamp_worker
+    info "restarted $LABEL in $DOMAIN (it finishes its current job first)"
   else
     note "kept $LABEL (installed, loaded)"
   fi
@@ -73,6 +77,7 @@ if [ "$is_loaded" = 1 ]; then
   # bootout returns before a busy worker has finished its job (ExitTimeOut is 300 s).
   for _ in $(seq 1 310); do loaded || break; sleep 1; done
 fi
-run launchctl bootstrap "$DOMAIN" "$PLIST" ||
-  die "launchctl bootstrap $DOMAIN failed. Is this account logged in (automatic login)? Over ssh without a login session, try LAUNCHD_DOMAIN=user/$(id -u)."
-info "loaded $LABEL: logs in $LOG_DIR/worker.log ('make worker-logs')"
+bootstrap_worker ||
+  die "launchctl bootstrap $DOMAIN failed. Is this account logged in (automatic login)? Over ssh without a login session, try LAUNCHD_DOMAIN=user/$UID_."
+stamp_worker
+info "loaded $LABEL in $DOMAIN: logs in $LOG_DIR/worker.log ('make worker-logs')"

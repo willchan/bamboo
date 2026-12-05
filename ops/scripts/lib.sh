@@ -6,7 +6,12 @@
 #   BAMBOO_CONFIG_DIR   default ~/.config/bamboo (worker.env lives here)
 #   LAUNCH_AGENTS_DIR   default ~/Library/LaunchAgents
 #   LOG_DIR             default ~/Library/Logs/bamboo
-#   LAUNCHD_DOMAIN      default gui/<uid> (the agent account's login session)
+#   LAUNCHD_DOMAIN      default: the domain the worker is loaded in (gui/<uid>, then user/<uid>);
+#                       if it's in neither, gui/<uid>, falling back to user/<uid> when launchd
+#                       refuses gui/ (over ssh with no login session: "125: Domain does not
+#                       support specified action")
+#   WORKER_STAMP        default ~/.config/bamboo/worker.commit: the commit the worker was last
+#                       (re)started on, so mac-update can finish a restart an earlier run missed
 # shellcheck disable=SC2034  # ROOT etc. are used by the scripts that source this file
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -17,7 +22,8 @@ AGENTS_DIR="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 LOG_DIR="${LOG_DIR:-$HOME/Library/Logs/bamboo}"
 LABEL="com.bamboo.worker"
 PLIST="$AGENTS_DIR/$LABEL.plist"
-DOMAIN="${LAUNCHD_DOMAIN:-gui/$(id -u)}"
+STAMP="${WORKER_STAMP:-$CONFIG_DIR/worker.commit}"
+UID_="$(id -u)"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_BAD=$'\033[31m' C_WARN=$'\033[33m' C_DIM=$'\033[2m' C_OFF=$'\033[0m'
@@ -64,4 +70,53 @@ env_has() {
 # True if the worker's LaunchAgent is loaded in $DOMAIN.
 loaded() {
   launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1
+}
+
+# Pick $DOMAIN: LAUNCHD_DOMAIN if set; else the domain the worker is loaded in (gui/<uid>, then
+# user/<uid>); else gui/<uid> (bootstrap_worker falls back to user/<uid>). DOMAIN_FROM says why.
+DOMAIN_FROM=""
+if [ -n "${LAUNCHD_DOMAIN:-}" ]; then
+  DOMAIN="$LAUNCHD_DOMAIN" DOMAIN_FROM="LAUNCHD_DOMAIN"
+else
+  DOMAIN="gui/$UID_" DOMAIN_FROM="default"
+  if command -v launchctl >/dev/null 2>&1; then
+    for d in "gui/$UID_" "user/$UID_"; do
+      if launchctl print "$d/$LABEL" >/dev/null 2>&1; then
+        DOMAIN="$d" DOMAIN_FROM="loaded there"
+        break
+      fi
+    done
+  fi
+fi
+
+# launchctl bootstrap $DOMAIN $PLIST. When the domain wasn't forced (LAUNCHD_DOMAIN) and launchd
+# says gui/<uid> doesn't support it (no GUI login session, e.g. over ssh), retry in user/<uid>
+# and keep that as $DOMAIN.
+bootstrap_worker() {
+  local out
+  if [ "$DRY_RUN" = 1 ]; then
+    run launchctl bootstrap "$DOMAIN" "$PLIST"
+    return
+  fi
+  if out="$(launchctl bootstrap "$DOMAIN" "$PLIST" 2>&1)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return 0
+  fi
+  printf '%s\n' "$out" >&2
+  if [ "$DOMAIN_FROM" != LAUNCHD_DOMAIN ] && [ "$DOMAIN" = "gui/$UID_" ] &&
+    printf '%s' "$out" | grep -Eqi '125|domain does not support'; then
+    warn "launchd refused $DOMAIN (no GUI login session?); trying user/$UID_"
+    DOMAIN="user/$UID_" DOMAIN_FROM="fallback"
+    launchctl bootstrap "$DOMAIN" "$PLIST"
+    return
+  fi
+  return 1
+}
+
+# Record HEAD as the commit the worker now runs (mac-update compares it after a pull).
+stamp_worker() {
+  local head
+  [ "$DRY_RUN" = 1 ] && return 0
+  head="$(cd "$ROOT" && git rev-parse HEAD 2>/dev/null)" || return 0
+  printf '%s\n' "$head" >"$STAMP"
 }
