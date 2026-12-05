@@ -6,6 +6,7 @@ import {
   sharedConfig,
   TutorTurnRequest,
   turnKey,
+  type EngineAlert,
   type ImportKind,
   type Notification,
 } from "@bamboo/shared";
@@ -26,6 +27,8 @@ export class FakeEngine {
   readonly calls: { method: string; path: string; body: unknown; headers: Headers }[] = [];
   notifications: Notification[] = [];
   notified: string[] = [];
+  alerts: EngineAlert[] = [];
+  delivered: string[] = [];
   nudgeStatus = 200;
   nudgeText: string | null = null;
   /** Fail the next N calls with this status (to exercise retries). */
@@ -116,7 +119,13 @@ export class FakeEngine {
     if (method === "GET" && p === "/api/agent/notifications")
       return reply(200, {
         notifications: this.notifications.filter((n) => !this.notified.includes(n.import_id)),
+        alerts: this.alerts.filter((a) => !this.delivered.includes(a.alert_id)),
       });
+    const al = /^\/api\/agent\/alerts\/([^/]+)\/delivered$/u.exec(p);
+    if (method === "POST" && al) {
+      this.delivered.push(decodeURIComponent(al[1]!));
+      return reply(204);
+    }
     const m = /^\/api\/imports\/([^/]+)\/notified$/u.exec(p);
     if (method === "POST" && m) {
       this.notified.push(decodeURIComponent(m[1]!));

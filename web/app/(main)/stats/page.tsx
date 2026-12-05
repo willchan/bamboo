@@ -74,10 +74,27 @@ export default async function StatsPage() {
     const clock = serverClock();
     const s = await getStats(getDb(), clock);
     const below = (r: Rate, max: number) => (r.rate === null ? null : r.rate < max);
+    const fmt = (ms: number) =>
+      new Date(ms).toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: clock.timeZone,
+      });
 
     return (
       <main className="flex flex-col gap-4">
         <h1 className="text-2xl font-semibold">Stats</h1>
+        {s.voiceFallbackSince !== null ? (
+          <Measure
+            testId="stats-voice"
+            title="Voice"
+            value="Device fallback"
+            ok={false}
+            detail={`Neural voice requests have been failing since ${fmt(s.voiceFallbackSince)}, so cards use the device voice, which can misread polyphones. A 401/403 means AZURE_SPEECH_KEY or AZURE_SPEECH_REGION in Vercel is wrong.`}
+          />
+        ) : null}
         <p className="text-sm text-muted">The last {T.weeks} weeks.</p>
 
         <section className="rounded-2xl border border-border bg-card p-4" data-testid="stats-habit">
@@ -163,17 +180,7 @@ export default async function StatsPage() {
         <Measure
           testId="stats-worker"
           title="Mac worker last seen"
-          value={
-            s.lastHeartbeatAt
-              ? new Date(s.lastHeartbeatAt).toLocaleString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  hour: "numeric",
-                  minute: "2-digit",
-                  timeZone: clock.timeZone,
-                })
-              : "never"
-          }
+          value={s.lastHeartbeatAt ? fmt(s.lastHeartbeatAt) : "never"}
         />
       </main>
     );

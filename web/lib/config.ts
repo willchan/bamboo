@@ -304,6 +304,22 @@ export const config = {
       warmBudgetMs: 50_000,
       /** The daily cron deletes clips not played for this long. */
       retainDays: 90,
+      /**
+       * TTS health (§6.1, §10 #118): when recent `tts_synth` events mean neural audio is broken,
+       * the engine queues one Discord alert, and one more on recovery.
+       */
+      health: {
+        /** One of these after the last ok is broken at once: the key or region is wrong. */
+        authStatuses: [401, 403],
+        /** Throttling (429) and no answer (0, a timeout) neither count nor reset the run. */
+        transientStatuses: [0, 429],
+        /** This many other failures in a row, with no ok since, are broken too. */
+        consecutiveFailures: 5,
+        /** Events older than this are never read (a first check after deploy, a long gap). */
+        lookbackHours: 48,
+        /** At most this many newest events are read per check. */
+        maxEvents: 1000,
+      },
     },
   },
 } as const;

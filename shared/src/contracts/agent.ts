@@ -15,10 +15,26 @@ export const Notification = z.object({
 export type Notification = z.infer<typeof Notification>;
 
 /**
- * `GET /api/agent/notifications`. Post each `summary` as a reply to its message, then
- * `POST /api/imports/{import_id}/notified` (→ 204; idempotent).
+ * An engine alert for `#bamboo` (DESIGN §6.1, §10 #118), e.g. neural TTS broken or back. `text`
+ * is ready to post and counts only.
  */
-export const NotificationsResponse = z.object({ notifications: z.array(Notification) });
+export const EngineAlert = z.object({
+  alert_id: z.string(),
+  kind: z.string(),
+  text: z.string(),
+});
+export type EngineAlert = z.infer<typeof EngineAlert>;
+
+/**
+ * `GET /api/agent/notifications`. Post each `summary` as a reply to its message, then
+ * `POST /api/imports/{import_id}/notified` (→ 204; idempotent). Each alert: first
+ * `POST /api/agent/alerts/{alert_id}/delivered` (→ 204; idempotent), then post its `text` to the
+ * channel. `alerts` defaults to `[]` so tools work against an engine that doesn't send it.
+ */
+export const NotificationsResponse = z.object({
+  notifications: z.array(Notification),
+  alerts: z.array(EngineAlert).default([]),
+});
 export type NotificationsResponse = z.infer<typeof NotificationsResponse>;
 
 /** `GET /api/agent/nudge` (M6): the reminder text, or null for nothing to send. */

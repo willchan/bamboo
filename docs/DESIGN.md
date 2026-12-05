@@ -200,6 +200,10 @@ for the daily goal, stats and the reminder time (§4.9), which all leave Practic
 - **`tts_clip`** (T2, §6.1): neural TTS clips by content. Columns: `key` text pk (sha256 of
   voice, output format and SSML), `audio` blob (MP3), `chars` (characters sent), `created_at`,
   `last_played_at` null. Pruned by the daily cron after `audio.neural.retainDays` (90) unplayed.
+- **`alert`** (§6.1, §10 #118): engine alerts for `#bamboo`. Columns: `id`, `kind`
+  (`tts_broken` | `tts_recovered`), `text` (ready to post, counts only), `data` json (the
+  transition's counts), `created_at`, `notified_at` null. The latest `tts_*` row is the TTS
+  health state; `notified_at` works like `import.notified_at`.
 
 ## 3. API and auth
 
@@ -231,8 +235,9 @@ for the daily goal, stats and the reminder time (§4.9), which all leave Practic
 | `POST /api/imports/known` | agent | `{turn_keys: string[]}` (≤ 5,000) → `{unknown: string[]}` so the CLI uploads only new turns |
 | `POST /api/imports` | agent | `{kind, origin, source_ref?, conversation_title?, discord_channel_id?, discord_message_id?, turns_total, turns: [{user_text, reply_text, position}], more?}` (≤ 2 MB, else 413; the CLI chunks, passing `import_id` on later calls and `more: true` on every call but the last) → `{import_id, turns_new, turns_added}`. `turns_new` is the import's running total, `turns_added` this call's. The engine recomputes each `turn_key`, inserts new turns, and queues one `extract_turn` per new turn, in one transaction. Header `Idempotency-Key: discord:<message id>` on every call: a repeated first call returns the same import. A chunk with new turns for an import whose last chunk already arrived → 409 `import_closed`; an unknown `import_id` → 404 |
 | `POST /api/turns` | agent | H5: `TutorTurnRequest` `{user_text, reply_text, discord_channel_id?, discord_message_id, prompt_version}` (≤ 2 MB; `prompt_version` is `tutor.v<N>`) → `{import_id, turn_new}`. One question asked in `#bamboo` and the tutor's answer, stored as a `tutor` import (`origin: 'discord'`, `source_ref` = the prompt version, no title) with one turn and its `extract_turn` job, through the same service as `/api/imports`, and marked notified at once (the answer is the only reply). Idempotent on the message id (`idempotency_key` `tutor:<message id>`): a retry returns the same import with `turn_new: false`, as does a turn the engine already has (§4.5) |
-| `GET /api/agent/notifications` | agent | `{notifications: [{import_id, kind, discord_channel_id, discord_message_id, summary}]}`: finished imports with a Discord message and no `notified_at` |
+| `GET /api/agent/notifications` | agent | `{notifications: [{import_id, kind, discord_channel_id, discord_message_id, summary}], alerts: [{alert_id, kind, text}]}`: finished imports with a Discord message and no `notified_at`, and undelivered engine alerts. It first checks neural TTS health and records a change as an alert (§6.1, §10 #118). `alerts` defaults to `[]` in the contract, so old tools and old engines interoperate |
 | `POST /api/imports/{id}/notified` | agent | sets `notified_at` → 204 (idempotent; 404 if unknown) |
+| `POST /api/agent/alerts/{id}/delivered` | agent | sets the alert's `notified_at` → 204 (idempotent; 404 if unknown). `replies` calls it before printing the alert (§10 #118) |
 | `GET /api/agent/nudge` | agent | `NudgeResponse` `{text}` or `{text: null}` (§4.9); a non-null answer records that today's reminder was sent (a conditional upsert of `nudge_last_sent_day`, so of two overlapping polls only one gets the text) and logs `nudge_sent` |
 | `POST /api/agent/reextract` | agent | H6: `ReextractRequest` `{all?: boolean, limit?: 1–1000}` → `ReextractResponse` `{queued, open}`: queue re-runs (§4.6.1) of stale turns, or with `all` also turns on the newest prompt that no re-run has read with it, at most `limit`, oldest first; `open` counts all queued or leased re-runs. Running it again while they're open queues nothing more. Unknown keys → 400 `invalid_body`. For H7's backfill (§5.5.6) |
 | `POST /api/agent/example-pinyin` | agent | §10 #107: `ExamplePinyinRequest` `{limit?: 1–1000}` → `ExamplePinyinResponse` `{queued, remaining}`: queue a `pinyin` job marked `backfill` for each current (queued or active) term with an example whose pinyin isn't settled and no open pinyin job, oldest first, at most `limit`. Only a `reextract_only` claim (the backfill run on the paid key) takes them. Unknown keys → 400 `invalid_body`. For `backfill --examples-pinyin` (§5.5.6) |
@@ -1798,6 +1803,20 @@ fallback.
   and the request path falls back to Web Speech on a 429 (`audio.neural.paceMs` 3.2 s,
   `throttleWaitMs` 15 s, `throttleRetries` 2). S0 pay-as-you-go is the fallback, at cents a
   month. Event `tts_synth {chars, ms, ok, warm, status?}` (counts only, §7).
+- **Health alert** (§10 #118). The fallback is silent by design, so a broken key went unnoticed
+  for 8 days in Dec 2026 (every request a 401; cards on Web Speech, misreading polyphones). A
+  pure decision, `ttsHealthTransition` (`web/lib/domain/tts-health.ts`), reads the `tts_synth`
+  events since the last state change (at most `audio.neural.health.lookbackHours`, 48, and
+  `maxEvents`): from ok, **broken** on any 401/403 after the last ok, or on
+  `consecutiveFailures` (5) other failures with no ok since; 429s and timeouts (status 0)
+  neither count nor reset the run. From broken, **recovered** on any ok. Each change is one row in
+  `alert` (§2.3), so it alerts once per outage and once on recovery. The check runs on
+  `GET /api/agent/notifications` (`web/lib/repo/alerts.ts`), so it costs no extra request:
+  `bamboo-tools replies` marks the alert delivered and prints its text, which OpenClaw posts to
+  `#bamboo` as a new post. Latency is #110's hourly safety poll at worst. The text is counts
+  only: failures, by status, since when, and the env vars to check; never a key or a card's
+  hanzi. While broken, Stats shows "Voice: Device fallback" at the top (read-only: the same
+  decision, not recorded).
 - **Privacy:** only a card's hanzi goes to Azure, and it has already passed the name filter
   (§5.5.8). No turn, English or note is sent. Even so, Azure would be a third outside service
   after Vercel/Turso and Gemini, which Will accepted (§10 #111). For prebuilt voices in real-time synthesis, Microsoft's docs say
@@ -1843,6 +1862,8 @@ fallback.
 - `tts_synth {chars, ms, ok, warm, status?}` (T2, §6.1): one Azure synthesis, from the route
   (`warm: false`) or round warming (`warm: true`); `status` on a failure (0: no answer). Counts
   only, never the text
+- (not an event) engine alerts live in the `alert` table (§2.3), from the TTS health check
+  over `tts_synth` (§6.1, §10 #118)
 - `phrase_retired {phrase_id, reason: 'frame', status_before}`: logged by migration
   `0006_retire_frames` for each frame it retired (H2b); H6's bulk Retire will add its own reason.
   `extraction` has `dropped_frame` since H2b. `pinyin_disagreement` and `dropped_name` came with H4
@@ -1866,7 +1887,9 @@ The Stats page shows, for the last 4 weeks (`config.stats`; pure measures in
   split into not a valid reading (dictionary kept) and the referee's picks (Gemini's, the
   dictionary's, another, rejected);
 - queue size;
-- the last worker heartbeat.
+- the last worker heartbeat;
+- while neural TTS is broken (§6.1), a "Voice: Device fallback" line at the top, with the time
+  of the outage's first failure.
 
 A Claude Code session asked to "review extraction and ranking" reads these numbers plus samples
 of dropped phrases and dropped extraction items (from the prod DB, on the Mac), and proposes prompt
@@ -2309,6 +2332,7 @@ bamboo/
 | 115 | Rule 2 admits neutral tones: Gemini's syllable that is the neutral tone of a valid reading is a dispute for the referee even when pinyin-pro doesn't list it (`refereeOptions` is the validity test, in `disputedSlots`, `mergeReading` and `applySources`); a non-neutral unlisted reading still loses with no call. Stored pinyin is a valid dictionary reading or its neutral tone, chosen by the referee (amends §5.5.3's "Rule 2 is literal") | pinyin-pro's `multiple: true` lists only the full tone for many everyday words' second syllable (害 in 厉害, 西 in 东西, 诉 in 告诉, 楚 in 清楚, 方 in 地方), so Gemini's correct lì hai was rejected without a call and the card read lì hài. The referee's options already included the neutral tones; only rule 2 blocked it. A blanket "neutral always wins" was rejected: 东西 dōngxī (east and west) and other full-tone readings need context, which the referee has. Cost: a referee call for each such word, within the job's existing two requests. Existing stored readings change only when a pinyin job runs for them; no backfill |
 | 116 | A `pinyin` attempt that fails because Gemini is unavailable isn't an attempt: the worker reports `released` (new `CompleteRequest` status) and the engine requeues it with `attempt - 1` | 25 of 422 pinyin jobs ended `failed` after 3 attempts, all from 503s, timeouts or the daily quota, so their phrases kept the dictionary reading for good (e.g. a structural 得 as dé). Gemini being down says nothing about the job. Counting stays for real failures (invalid result, refusal, lease expiry) so a bad job still ends. Expand-compatible: an old worker keeps sending `failed`; the engine deploys first. A data migration requeues the existing transient failures. Extract jobs unchanged (they fall back to Ollama). The 2026-12-04 "daily quota used up" right after a timeout was not a bug: the limiter counts every request sent, retries and timeouts included, against the free key's 20 a day; only Google's per-day 429 or that count sets the state. | Not adding a retry cap for releases: Gemini's rest (10 min) and the quota wait already pace claims |
 | 117 | `worker-install` uses the launchd domain the worker is loaded in (`gui/<uid>`, then `user/<uid>`), bootstraps a new one in `gui/<uid>` and falls back to `user/<uid>` on launchd's "125: Domain does not support specified action"; `mac-update` restarts the worker whenever HEAD differs from the commit it was last started on (`~/.config/bamboo/worker.commit`) | On 2026-12-05 `make mac-update` over `ssh agent` pulled, then failed to bootstrap in `gui/<uid>` (no GUI login session for `openclaw-agent`), so the worker kept running old code and `agent-install` never ran; a re-run saw no new commits and only printed "kept". Checking the loaded domain first keeps a job loaded by an earlier `LAUNCHD_DOMAIN=user/<uid>` run where it is; the stamp makes a restart survive a failed run. `LAUNCHD_DOMAIN` still forces a domain, without the fallback, so a forced choice is never second-guessed | Always using `user/<uid>`: a `gui/` session, when there is one, is where an automatic-login account's agents normally live |
+| 118 | **Neural TTS health alert**: the engine decides from recent `tts_synth` events (pure, `web/lib/domain/tts-health.ts`) that neural audio is broken (any 401/403 since the last ok, or 5 other failures in a row; 429s and timeouts alone never) or recovered (an ok), records each change in a new `alert` table, and serves it with `GET /api/agent/notifications` as `alerts`; `bamboo-tools replies` marks it delivered (`POST /api/agent/alerts/{id}/delivered`) and prints it for `#bamboo`. Stats shows "Voice: Device fallback" while broken (§6.1) | In Dec 2026 every Azure request failed with 401 for 8 days (543 `tts_synth` events, none ok) and nobody noticed: the PWA fell back to Web Speech silently, by design, and misread polyphones. Reusing the notifications poll adds no request and keeps #110's polling cost; an hour's latency is fine for an outage measured in days. Checking on the poll rather than on each synth keeps the request path untouched. A table rather than `setting` keys gives delivery the same shape as imports' `notified_at` and a history of outages. Auth statuses trip at once because they never heal by themselves; throttling and timeouts do, so they don't count |
 
 ## Appendix A — Synthetic fixtures
 

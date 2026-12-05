@@ -536,6 +536,23 @@ describe("bamboo-tools replies", () => {
     });
   });
 
+  it("prints engine alerts once, marked delivered first (§10 #118)", async () => {
+    engine.alerts = [{ alert_id: "a1", kind: "tts_broken", text: "🔇 Neural voice is failing" }];
+    engine.notifications = [{ ...note("i1", "900", "A"), discord_channel_id: null }];
+    expect(await run(["replies"], deps())).toEqual({
+      code: 0,
+      out: "🔇 Neural voice is failing\n\nA",
+    });
+    expect(engine.delivered).toEqual(["a1"]);
+    // The gate polls again only after the safety interval; the alert isn't repeated either way.
+    expect(
+      await run(["replies"], { ...deps(), now: () => new Date(Date.now() + 2 * 3600_000) }),
+    ).toEqual({
+      code: 0,
+      out: NO_REPLY,
+    });
+  });
+
   it("prints what has no post to reply in (announced as a new post)", async () => {
     engine.notifications = [{ ...note("i1", "900", "A"), discord_channel_id: null }];
     expect(await run(["replies"], deps())).toEqual({ code: 0, out: "A" });

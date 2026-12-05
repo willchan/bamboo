@@ -4,3 +4,4 @@ export * from "./phrases";
 export * from "./event";
 export * from "./capture";
 export * from "./tts";
+export * from "./alert";

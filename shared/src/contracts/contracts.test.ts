@@ -86,7 +86,11 @@ describe("contracts", () => {
         input: { turn_id: "t", conversation_title: null, user_text: "", reply_text: "x" },
       }).success,
     ).toBe(true);
-    expect(NotificationsResponse.parse({ notifications: [] })).toEqual({ notifications: [] });
+    // An older engine sends no `alerts` (§10 #118).
+    expect(NotificationsResponse.parse({ notifications: [] })).toEqual({
+      notifications: [],
+      alerts: [],
+    });
   });
 
   it("take a client log entry of fixed fields only", () => {

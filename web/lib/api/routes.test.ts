@@ -20,6 +20,7 @@ import { GET as backfillGET } from "@/app/api/agent/backfill/route";
 import { POST as reextractPOST } from "@/app/api/agent/reextract/route";
 import { GET as cronGET } from "@/app/api/cron/daily/route";
 import { POST as notifiedPOST } from "@/app/api/imports/[id]/notified/route";
+import { POST as alertDeliveredPOST } from "@/app/api/agent/alerts/[id]/delivered/route";
 import { POST as knownPOST } from "@/app/api/imports/known/route";
 import { POST as importsPOST } from "@/app/api/imports/route";
 import { POST as claimPOST } from "@/app/api/jobs/claim/route";
@@ -38,6 +39,7 @@ import {
 } from "../repo/phrases";
 import { PhraseInput } from "../domain/phrase";
 import { frequencyPoints } from "../domain/queue";
+import { eventRow } from "../repo/db";
 import { gradeCard, startRound, getRound } from "../repo/review";
 import {
   getImportsPage,
@@ -419,7 +421,7 @@ describe("tutor turns (H5)", () => {
     expect(imp!.status).toBe("done");
     expect(imp!.phrasesNew).toBeGreaterThan(0);
     const n = await json(await notificationsGET(req("/api/agent/notifications", AGENT)));
-    expect(n).toEqual({ notifications: [] });
+    expect(n).toEqual({ notifications: [], alerts: [] });
   });
 
   it("asking the same question again is a new turn; the same answer again is not", async () => {
@@ -793,6 +795,7 @@ describe("extract results", () => {
     const { import_id } = (await json(await postImport({}))) as { import_id: string };
     expect(await json(await notificationsGET(req("/api/agent/notifications", AGENT)))).toEqual({
       notifications: [],
+      alerts: [],
     });
     await drain((t) =>
       t.reply_text.includes("高压锅")
@@ -829,6 +832,7 @@ describe("extract results", () => {
           summary: row.summary,
         },
       ],
+      alerts: [],
     });
     const ctx = { params: Promise.resolve({ id: import_id }) };
     expect(
@@ -840,6 +844,7 @@ describe("extract results", () => {
     expect((await importRow(import_id)).notifiedAt).toBe(T0);
     expect(await json(await notificationsGET(req("/api/agent/notifications", AGENT)))).toEqual({
       notifications: [],
+      alerts: [],
     });
   });
 
@@ -861,7 +866,70 @@ describe("extract results", () => {
     });
     expect(await json(await notificationsGET(req("/api/agent/notifications", AGENT)))).toEqual({
       notifications: [],
+      alerts: [],
     });
+  });
+});
+
+describe("TTS health alerts (§10 #118)", () => {
+  const synth = (ok: boolean, status?: number) =>
+    db
+      .insert(event)
+      .values(
+        eventRow(
+          "tts_synth",
+          { chars: 100, ms: 50, ok, warm: false, ...(ok ? {} : { status }) },
+          Date.now(),
+        ),
+      );
+  const poll = async () =>
+    (await json(await notificationsGET(req("/api/agent/notifications", AGENT)))) as {
+      alerts: { alert_id: string; kind: string; text: string }[];
+    };
+  const deliver = (id: string) =>
+    alertDeliveredPOST(req(`/api/agent/alerts/${id}/delivered`, AGENT, {}), {
+      params: Promise.resolve({ id }),
+    });
+
+  it("alerts once per outage and once on recovery, counts only", async () => {
+    await synth(true);
+    for (let i = 1; i <= 3; i++) {
+      at(T0 + i * MIN);
+      await synth(false, 401);
+    }
+    at(T0 + 10 * MIN);
+    const first = await poll();
+    expect(first.alerts).toHaveLength(1);
+    expect(first.alerts[0]).toMatchObject({ kind: "tts_broken" });
+    expect(first.alerts[0]!.text).toContain("3 Azure requests failed");
+    expect(first.alerts[0]!.text).toContain("HTTP 401 ×3");
+    expect((await deliver(first.alerts[0]!.alert_id)).status).toBe(204);
+    expect((await deliver(first.alerts[0]!.alert_id)).status).toBe(204);
+    expect((await deliver("nope")).status).toBe(404);
+
+    // Still failing: no second alert for the same outage.
+    at(T0 + 20 * MIN);
+    await synth(false, 401);
+    at(T0 + 70 * MIN);
+    expect((await poll()).alerts).toEqual([]);
+
+    at(T0 + 80 * MIN);
+    await synth(true);
+    at(T0 + 130 * MIN);
+    const back = await poll();
+    expect(back.alerts).toHaveLength(1);
+    expect(back.alerts[0]).toMatchObject({ kind: "tts_recovered" });
+    await deliver(back.alerts[0]!.alert_id);
+    at(T0 + 190 * MIN);
+    expect((await poll()).alerts).toEqual([]);
+  });
+
+  it("stays quiet on throttling and timeouts", async () => {
+    for (let i = 1; i <= 20; i++) {
+      at(T0 + i * MIN);
+      await synth(false, i % 2 ? 429 : 0);
+    }
+    expect((await poll()).alerts).toEqual([]);
   });
 });
 
