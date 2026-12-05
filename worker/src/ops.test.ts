@@ -174,28 +174,19 @@ describe.skipIf(process.platform === "win32")("make worker-install", () => {
     expect(calls().some((c) => c.startsWith(`launchctl bootstrap gui/`))).toBe(false);
   });
 
-  it("falls back to user/<uid> when gui/<uid> refuses bootstrap (ssh, no login session)", () => {
+  it("gui/<uid> refused (account not logged in at the Mac): says so, no user/<uid> attempt", () => {
     sh("worker-install.sh");
     setToken();
     writeFileSync(join(state, `refuse-gui-${UID}`), "");
     const r = sh("worker-install.sh", { SKIP_PNPM_INSTALL: "1" });
-    expect(r.code).toBe(0);
-    expect(r.out).toContain(`trying user/${UID}`);
-    expect(r.out).toContain(`loaded com.bamboo.worker in user/${UID}`);
-    expect(calls().slice(-2)).toEqual([
-      `launchctl bootstrap gui/${UID} ${plist()}`,
-      `launchctl bootstrap user/${UID} ${plist()}`,
-    ]);
-    expect(existsSync(join(state, `loaded-user-${UID}`))).toBe(true);
-  });
-
-  it("LAUNCHD_DOMAIN set: no fallback when that domain refuses", () => {
-    sh("worker-install.sh");
-    setToken();
-    writeFileSync(join(state, `refuse-gui-${UID}`), "");
-    const r = sh("worker-install.sh", { SKIP_PNPM_INSTALL: "1", LAUNCHD_DOMAIN: `gui/${UID}` });
     expect(r.code).toBe(1);
-    expect(calls().some((c) => c.startsWith("launchctl bootstrap user/"))).toBe(false);
+    expect(r.out).toContain(`gui/${UID} doesn't exist`);
+    expect(r.out).toContain("isn't logged in at the Mac");
+    expect(r.out).not.toContain("LAUNCHD_DOMAIN=user/");
+    expect(calls().filter((c) => c.startsWith("launchctl bootstrap"))).toEqual([
+      `launchctl bootstrap gui/${UID} ${plist()}`,
+    ]);
+    expect(existsSync(stamp())).toBe(false);
   });
 
   it("DRY_RUN=1 changes nothing", () => {
