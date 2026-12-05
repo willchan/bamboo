@@ -20,13 +20,21 @@ const SCRIPTS = join(ROOT, "ops", "scripts");
 const EXAMPLE = readFileSync(join(ROOT, "ops", "worker.env.example"), "utf8");
 const TOKEN = "test-token-not-real";
 
+// launchctl's state is per domain: $state/loaded-gui-501 means loaded in gui/501. A file
+// $state/refuse-gui-501 makes bootstrap there fail as it does over ssh with no login session.
 const STUB = (name: string) => `#!/usr/bin/env bash
 echo "${name} $*" >> "$STUB_LOG"
 state="$STUB_STATE"
+dom() { d="\${1%/com.bamboo.worker}"; echo "\${d//\\//-}"; }
 case "${name} $1" in
-  "launchctl print") [ -f "$state/loaded" ] ;;
-  "launchctl bootstrap") touch "$state/loaded" ;;
-  "launchctl bootout") rm -f "$state/loaded" ;;
+  "launchctl print") [ -f "$state/loaded-$(dom "$2")" ] ;;
+  "launchctl bootstrap")
+    if [ -f "$state/refuse-$(dom "$2")" ]; then
+      echo "Bootstrap failed: 125: Domain does not support specified action" >&2
+      exit 5
+    fi
+    touch "$state/loaded-$(dom "$2")" ;;
+  "launchctl bootout") rm -f "$state/loaded-$(dom "$2")" ;;
   "git rev-parse") cat "$state/head" ;;
   "git pull") echo bbbbbbbbbbbbbbbb > "$state/head" ;;
 esac
@@ -40,7 +48,13 @@ let env: NodeJS.ProcessEnv;
 const mode = (p: string) => statSync(p).mode & 0o777;
 const envFile = () => join(home, ".config", "bamboo", "worker.env");
 const plist = () => join(home, "Library", "LaunchAgents", "com.bamboo.worker.plist");
-const calls = () => (existsSync(stubLog) ? readFileSync(stubLog, "utf8").trim().split("\n") : []);
+const UID = execFileSync("id", ["-u"], { encoding: "utf8" }).trim();
+const stamp = () => join(home, ".config", "bamboo", "worker.commit");
+// The calls that change something (read-only `launchctl print` and `git rev-parse` left out).
+const calls = () =>
+  (existsSync(stubLog) ? readFileSync(stubLog, "utf8").trim().split("\n") : []).filter(
+    (c) => !c.startsWith("git rev-parse") && !c.startsWith("launchctl print"),
+  );
 
 function sh(script: string, extra: NodeJS.ProcessEnv = {}) {
   const r = spawnSync("bash", [join(SCRIPTS, script)], {
@@ -112,8 +126,9 @@ describe.skipIf(process.platform === "win32")("make worker-install", () => {
       `<string>${execFileSync("bash", ["-c", "command -v node"], { env, encoding: "utf8" }).trim()}</string>`,
     );
     expect(p).not.toContain(TOKEN);
-    const uid = execFileSync("id", ["-u"], { encoding: "utf8" }).trim();
-    expect(calls().at(-1)).toBe(`launchctl bootstrap gui/${uid} ${plist()}`);
+    expect(calls().at(-1)).toBe(`launchctl bootstrap gui/${UID} ${plist()}`);
+    expect(r.out).toContain(`launchd domain: gui/${UID} (default)`);
+    expect(readFileSync(stamp(), "utf8").trim()).toBe("aaaaaaaaaaaaaaaa");
   });
 
   it("is idempotent: an unchanged, loaded worker is kept; KICKSTART=1 restarts it", () => {
@@ -146,6 +161,41 @@ describe.skipIf(process.platform === "win32")("make worker-install", () => {
       .map((c) => c.split(" ").slice(0, 2).join(" "));
     expect(changes).toEqual(["launchctl bootout", "launchctl bootstrap"]);
     expect(readFileSync(plist(), "utf8")).toContain("com.bamboo.worker");
+  });
+
+  it("uses the domain the worker is already loaded in (user/<uid>) to restart it", () => {
+    sh("worker-install.sh");
+    setToken();
+    sh("worker-install.sh", { LAUNCHD_DOMAIN: `user/${UID}` });
+    const kick = sh("worker-install.sh", { KICKSTART: "1", SKIP_PNPM_INSTALL: "1" });
+    expect(kick.code).toBe(0);
+    expect(kick.out).toContain(`launchd domain: user/${UID} (loaded there)`);
+    expect(calls().at(-1)).toBe(`launchctl kickstart -k user/${UID}/com.bamboo.worker`);
+    expect(calls().some((c) => c.startsWith(`launchctl bootstrap gui/`))).toBe(false);
+  });
+
+  it("falls back to user/<uid> when gui/<uid> refuses bootstrap (ssh, no login session)", () => {
+    sh("worker-install.sh");
+    setToken();
+    writeFileSync(join(state, `refuse-gui-${UID}`), "");
+    const r = sh("worker-install.sh", { SKIP_PNPM_INSTALL: "1" });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`trying user/${UID}`);
+    expect(r.out).toContain(`loaded com.bamboo.worker in user/${UID}`);
+    expect(calls().slice(-2)).toEqual([
+      `launchctl bootstrap gui/${UID} ${plist()}`,
+      `launchctl bootstrap user/${UID} ${plist()}`,
+    ]);
+    expect(existsSync(join(state, `loaded-user-${UID}`))).toBe(true);
+  });
+
+  it("LAUNCHD_DOMAIN set: no fallback when that domain refuses", () => {
+    sh("worker-install.sh");
+    setToken();
+    writeFileSync(join(state, `refuse-gui-${UID}`), "");
+    const r = sh("worker-install.sh", { SKIP_PNPM_INSTALL: "1", LAUNCHD_DOMAIN: `gui/${UID}` });
+    expect(r.code).toBe(1);
+    expect(calls().some((c) => c.startsWith("launchctl bootstrap user/"))).toBe(false);
   });
 
   it("DRY_RUN=1 changes nothing", () => {
@@ -186,6 +236,36 @@ describe.skipIf(process.platform === "win32")("make mac-update / worker-logs", (
         .slice(m)
         .some((c) => c.startsWith("launchctl kickstart")),
     ).toBe(false);
+  });
+
+  it("mac-update finishes a restart an earlier run pulled but didn't do", () => {
+    sh("worker-install.sh");
+    setToken();
+    sh("worker-install.sh"); // worker started on aaaa
+    // An earlier mac-update pulled bbbb, then worker-install failed before restarting.
+    writeFileSync(join(state, "head"), "bbbbbbbbbbbbbbbb\n");
+    const n = calls().length;
+    const r = sh("mac-update.sh");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("already up to date");
+    expect(r.out).toContain("restart pending: the worker was last started on aaaaaaaaaaaa");
+    expect(
+      calls()
+        .slice(n)
+        .some((c) => c.startsWith("launchctl kickstart -k")),
+    ).toBe(true);
+    expect(readFileSync(stamp(), "utf8").trim()).toBe("bbbbbbbbbbbbbbbb");
+
+    const m = calls().length;
+    sh("mac-update.sh");
+    expect(
+      calls()
+        .slice(m)
+        .some((c) => c.startsWith("launchctl kickstart")),
+    ).toBe(false);
+    const forced = sh("mac-update.sh", { KICKSTART: "1" });
+    expect(forced.out).toContain("KICKSTART=1");
+    expect(calls().filter((c) => c.startsWith("launchctl kickstart"))).toHaveLength(2);
   });
 
   it("worker-logs shows the state and the last heartbeat", () => {
