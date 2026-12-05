@@ -1921,7 +1921,9 @@ or weight changes. This is the same practice as PandaBase's diagnostics playbook
   whichever DB that environment points at. On Vercel,
   `db:migrate` fails the build if `TURSO_DATABASE_URL` is missing or local, or
   `TURSO_AUTH_TOKEN` is missing, so a misconfigured environment never deploys. Migrations must be **expand → contract**:
-  add freely; drop or rename only in a later PR once no deployed code uses the column.
+  add freely; drop or rename only in a later PR once no deployed code uses the column. Turso's
+  server parses SQL more strictly than the local SQLite the tests use (it rejected `HAVING` without
+  `GROUP BY` in 0011, failing the build); `db.test.ts` checks migrations for that.
 - **The daily job** is a Vercel **Schedule** (M6; Cron Jobs are legacy): `schedules.daily` in
   `web/vercel.json`, `17 11 * * *` in UTC (no `timezone`, so it stays 11:17 UTC, about 04:00 in Los
   Angeles), a `path` target `/api/cron/daily` with `requestMethod: "GET"` (Schedules POST by
