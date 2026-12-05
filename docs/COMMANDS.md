@@ -29,7 +29,7 @@ pnpm smoke https://bamboo-panda.vercel.app   # after each deploy (prod): public,
 # idle polling is throttled: worker.idleMaxSeconds, tools.automation.replies in shared/src/config.ts (DESIGN §10 #110)
 make worker-install / worker-logs / agent-install / agent-check / mac-update   # Mac mini, as openclaw-agent (DESIGN §8.3); DRY_RUN=1 make agent-install
 KICKSTART=1 make mac-update                # also restart the worker when nothing new was pulled
-LAUNCHD_DOMAIN=user/$(id -u) make worker-install   # force a launchd domain (default: where it's loaded, gui/ then user/)
+LAUNCHD_DOMAIN=gui/$(id -u) make worker-install   # force a launchd domain (default: where it's loaded, else gui/; needs openclaw-agent logged in at the Mac)
 pnpm --filter @bamboo/worker test:ollama   # opt-in eval: synthetic turns through the local Ollama model (the fallback)
 BAMBOO_EVAL_GEMINI=1 pnpm --filter @bamboo/worker test:gemini   # Mac, as openclaw-agent: synthetic turns through Gemini (free-tier key in agent.env; counts only)
 pnpm --filter @bamboo/worker backfill -- --gemini-key=paid --count | --limit 10 | --all | --named | --examples-pinyin[=N]   # Mac, as openclaw-agent, launchd worker stopped: H7 re-runs on the paid key (--named: turns the name filter acted on; --examples-pinyin: pinyin jobs for examples without stored pinyin, §10 #107); counts only

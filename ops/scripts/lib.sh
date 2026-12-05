@@ -6,10 +6,9 @@
 #   BAMBOO_CONFIG_DIR   default ~/.config/bamboo (worker.env lives here)
 #   LAUNCH_AGENTS_DIR   default ~/Library/LaunchAgents
 #   LOG_DIR             default ~/Library/Logs/bamboo
-#   LAUNCHD_DOMAIN      default: the domain the worker is loaded in (gui/<uid>, then user/<uid>);
-#                       if it's in neither, gui/<uid>, falling back to user/<uid> when launchd
-#                       refuses gui/ (over ssh with no login session: "125: Domain does not
-#                       support specified action")
+#   LAUNCHD_DOMAIN      default: the domain the worker is loaded in (gui/<uid>, then user/<uid>),
+#                       else gui/<uid>, which exists only while this account is logged in at the
+#                       Mac (automatic login or Fast User Switching), as for the gateway's agents
 #   WORKER_STAMP        default ~/.config/bamboo/worker.commit: the commit the worker was last
 #                       (re)started on, so mac-update can finish a restart an earlier run missed
 # shellcheck disable=SC2034  # ROOT etc. are used by the scripts that source this file
@@ -73,7 +72,7 @@ loaded() {
 }
 
 # Pick $DOMAIN: LAUNCHD_DOMAIN if set; else the domain the worker is loaded in (gui/<uid>, then
-# user/<uid>); else gui/<uid> (bootstrap_worker falls back to user/<uid>). DOMAIN_FROM says why.
+# user/<uid>); else gui/<uid>. DOMAIN_FROM says why.
 DOMAIN_FROM=""
 if [ -n "${LAUNCHD_DOMAIN:-}" ]; then
   DOMAIN="$LAUNCHD_DOMAIN" DOMAIN_FROM="LAUNCHD_DOMAIN"
@@ -89,9 +88,10 @@ else
   fi
 fi
 
-# launchctl bootstrap $DOMAIN $PLIST. When the domain wasn't forced (LAUNCHD_DOMAIN) and launchd
-# says gui/<uid> doesn't support it (no GUI login session, e.g. over ssh), retry in user/<uid>
-# and keep that as $DOMAIN.
+# launchctl bootstrap $DOMAIN $PLIST. launchd answers "125: Domain does not support specified
+# action" when gui/<uid> doesn't exist: this account isn't logged in at the Mac, so none of its
+# LaunchAgents (OpenClaw's gateway included) run. There is no fallback: launchd refuses this
+# account's bootstraps into user/<uid> too ("5: Input/output error", 2026-12-05).
 bootstrap_worker() {
   local out
   if [ "$DRY_RUN" = 1 ]; then
@@ -103,12 +103,8 @@ bootstrap_worker() {
     return 0
   fi
   printf '%s\n' "$out" >&2
-  if [ "$DOMAIN_FROM" != LAUNCHD_DOMAIN ] && [ "$DOMAIN" = "gui/$UID_" ] &&
-    printf '%s' "$out" | grep -Eqi '125|domain does not support'; then
-    warn "launchd refused $DOMAIN (no GUI login session?); trying user/$UID_"
-    DOMAIN="user/$UID_" DOMAIN_FROM="fallback"
-    launchctl bootstrap "$DOMAIN" "$PLIST"
-    return
+  if [ "$DOMAIN" = "gui/$UID_" ] && printf '%s' "$out" | grep -Eqi '125|domain does not support'; then
+    die "$DOMAIN doesn't exist: $(id -un) isn't logged in at the Mac, so none of its LaunchAgents (OpenClaw's gateway included) are running. Log $(id -un) in (automatic login, or Fast User Switching), then run 'make mac-update' again; launchd starts the worker itself at login."
   fi
   return 1
 }

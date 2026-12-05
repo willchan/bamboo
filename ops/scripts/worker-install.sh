@@ -78,6 +78,6 @@ if [ "$is_loaded" = 1 ]; then
   for _ in $(seq 1 310); do loaded || break; sleep 1; done
 fi
 bootstrap_worker ||
-  die "launchctl bootstrap $DOMAIN failed. Is this account logged in (automatic login)? Over ssh without a login session, try LAUNCHD_DOMAIN=user/$UID_."
+  die "launchctl bootstrap $DOMAIN failed (output above)."
 stamp_worker
 info "loaded $LABEL in $DOMAIN: logs in $LOG_DIR/worker.log ('make worker-logs')"
