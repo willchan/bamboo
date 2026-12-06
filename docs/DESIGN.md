@@ -1625,6 +1625,10 @@ full-screen.
     queues `undoGradeAction` after the grade's own save. It's kept in pending saves (`kind:
     'undo'`) and, once pressed, takes the grade off them, so a reload never resends an undone
     grade. One step: it hides until the next grade; Not useful clears it.
+  - **Grade meanings and ⓘ sheet** (§10 #119): each grade button shows a one-word meaning
+    between its label and interval; once the answer shows, ⓘ left of ⋯ opens `GradingHelp`
+    (`components/grading-help.tsx`), a bottom-sheet dialog (backdrop, ✕ and Escape close it) that
+    grades, reveals and advances nothing.
   - **⋯ menu** (top right, every card, §10 #110): **Edit phrase** waits for pending saves (like
     ✕), then opens `/phrases/<id>?round=<round id>` in the same tab, not a new one: a new tab
     would leave the installed PWA for Safari. With `round` (`roundReturnPath`: a round id only,
@@ -2379,3 +2383,4 @@ Not required. Saving this once in Gemini (Settings → Saved info) makes extract
 > I'd say it to that person, and use key words in a short example sentence. If I'm guessing at a
 > word someone said, name the word in characters first. Keep key-term lists to the 3 most useful
 > words.
+| 119 | Grade buttons carry a one-word meaning (forgot / struggled / got it / easy) and an ⓘ **How to grade** sheet explains the rubric; no scheduling or `config.fsrs` change | Will was grading new cards Hard when he meant "I didn't know it". In FSRS Hard is a pass, so a new card graded Hard then Good lands about 8 days out, Again then Good 1 day; in prod Again was almost never used (counts only). He didn't know the rubric, so the UI states it instead of retuning FSRS |

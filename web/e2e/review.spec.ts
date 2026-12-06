@@ -362,3 +362,53 @@ test("↶ Undo takes back the last grade, even the one that finished the round",
   await showAndGrade(/^Good/);
   await expect(page.getByTestId("done-for-today")).toBeVisible();
 });
+
+// Hard was being used for "forgot": the buttons say what each grade means, and ⓘ opens the rubric.
+test("grade buttons show their meaning and ⓘ opens the How to grade sheet", async ({ page }) => {
+  await page.goto("/phrases/new");
+  await page.getByRole("radio", { name: "sentence" }).check({ force: true });
+  await page.getByLabel("Chinese", { exact: true }).fill("洗洗手。");
+  await page.getByLabel("English intent", { exact: true }).fill("Wash your hands.");
+  await page.getByRole("button", { name: "Add phrase" }).click();
+  await expect(page.getByTestId("saved")).toBeVisible();
+
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: /^(Start|Learn \d+ more)/ })
+    .first()
+    .click();
+  await expect(page.getByTestId("progress")).toBeVisible();
+
+  const info = page.getByRole("button", { name: "How to grade" });
+  await expect(info).toHaveCount(0);
+  await expect(async () => {
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Good/ })).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await expect(info).toBeVisible();
+
+  for (const [label, meaning] of [
+    ["Again", "forgot"],
+    ["Hard", "struggled"],
+    ["Good", "got it"],
+    ["Easy", "instant"],
+  ] as const) {
+    await expect(page.getByRole("button", { name: new RegExp(`^${label}`) })).toContainText(
+      meaning,
+    );
+  }
+
+  // The sheet opens without grading or advancing; Escape and the backdrop close it.
+  await info.click();
+  const dialog = page.getByRole("dialog", { name: "How to grade" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Unsure between Hard and Again? Pick Again.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await info.click();
+  await expect(dialog).toBeVisible();
+  await page.getByTestId("grading-help-backdrop").click({ position: { x: 5, y: 5 } });
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Good/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
