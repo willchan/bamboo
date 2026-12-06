@@ -411,4 +411,8 @@ test("grade buttons show their meaning and ⓘ opens the How to grade sheet", as
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Good/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+
+  // Leave nothing ungraded: later specs (tts) start rounds from the same database.
+  await page.getByRole("button", { name: /^Good/ }).click();
+  await expect(page.getByTestId("done-for-today")).toBeVisible();
 });
