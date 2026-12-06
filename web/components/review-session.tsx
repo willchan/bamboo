@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { finishRoundAction, gradeAction, notUsefulAction, undoGradeAction } from "@/app/actions";
+import { GradingHelp } from "@/components/grading-help";
 import { LearnMoreButton, NewToday, PracticeButton, StartButton } from "@/components/start-button";
 import { startRoundAction } from "@/app/actions";
 import { Ruby } from "@/components/ruby";
@@ -35,11 +36,11 @@ import type { Grade } from "@/lib/domain/fsrs";
 import type { ReviewCardView, Today } from "@/lib/repo/review";
 import { SaveQueue, type SaveState } from "@/lib/save-queue";
 
-const GRADE_BUTTONS: { grade: Grade; label: string; className: string }[] = [
-  { grade: 1, label: "Again", className: "bg-danger/15 text-danger" },
-  { grade: 2, label: "Hard", className: "bg-card border border-border" },
-  { grade: 3, label: "Good", className: "bg-primary text-primary-foreground" },
-  { grade: 4, label: "Easy", className: "bg-card border border-border" },
+const GRADE_BUTTONS: { grade: Grade; label: string; meaning: string; className: string }[] = [
+  { grade: 1, label: "Again", meaning: "forgot", className: "bg-danger/15 text-danger" },
+  { grade: 2, label: "Hard", meaning: "struggled", className: "bg-card border border-border" },
+  { grade: 3, label: "Good", meaning: "got it", className: "bg-primary text-primary-foreground" },
+  { grade: 4, label: "Easy", meaning: "instant", className: "bg-card border border-border" },
 ];
 
 interface Props {
@@ -119,6 +120,7 @@ function RoundSession({
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [finished, setFinished] = useState<Today | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>({ pending: 0, failed: false });
@@ -410,7 +412,18 @@ function RoundSession({
           {practice ? "Practice · " : ""}
           {position} / {Math.max(total, cards.length)}
         </span>
-        <div className="relative justify-self-end">
+        <div className="relative flex items-center justify-self-end">
+          {revealed ? (
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="rounded-md px-2 py-1 text-lg leading-none"
+              aria-label="How to grade"
+              aria-haspopup="dialog"
+            >
+              ⓘ
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
@@ -567,9 +580,10 @@ function RoundSession({
                   type="button"
                   disabled={current.savingAs !== undefined}
                   onClick={() => grade(b.grade)}
-                  className={`flex h-16 flex-col items-center justify-center rounded-2xl font-semibold disabled:opacity-60 ${b.className}`}
+                  className={`flex h-20 flex-col items-center justify-center rounded-2xl font-semibold disabled:opacity-60 ${b.className}`}
                 >
                   <span>{b.label}</span>
+                  <span className="text-xs font-normal">{b.meaning}</span>
                   <span className="text-xs font-normal opacity-80">
                     {current.savingAs ? "…" : current.intervals[b.grade]}
                   </span>
@@ -587,6 +601,7 @@ function RoundSession({
           </button>
         )}
       </div>
+      {helpOpen ? <GradingHelp onClose={() => setHelpOpen(false)} /> : null}
     </div>
   );
 }

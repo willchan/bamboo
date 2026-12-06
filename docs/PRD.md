@@ -157,7 +157,12 @@ words; characters still help. He already talks to his household's **OpenClaw** a
 - A card's front is just the prompt; tap it or the **Show** button to see the answer.
 - Phrases are added and edited on a **Phrases** page; **Up next** shows the ranked queue with
   Move to top and Remove.
-- Grades: Again / Hard / Good / Easy (FSRS). Big buttons, one hand. The next card appears as
+- Grades: Again / Hard / Good / Easy (FSRS). Big buttons, one hand. Each says what it means
+  (Again "forgot", Hard "struggled", Good "got it", Easy "instant"), because Hard is a pass: a new
+  card graded Hard comes back in days, not minutes. Once the answer shows, an **ⓘ** beside ⋯ opens
+  a short "How to grade" sheet: the rule of thumb (would he have been understood, or have
+  understood, in the moment?), what each grade means, a few tricky cases, and "Unsure between Hard
+  and Again? Pick Again." Opening it grades and reveals nothing. The next card appears as
   soon as he taps a grade; saving happens in the background, and if it can't save (no signal) the
   screen says so with a Retry button instead of losing the answer. Answers not yet saved survive
   a reload. When Bamboo has been updated since the page opened, the app reloads itself into the

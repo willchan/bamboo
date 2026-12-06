@@ -77,7 +77,8 @@ const files: string[] = [];
 
 /**
  * Pseudo-paths: `/review/start` starts a round (the Start button's action) and shoots its first
- * card; `/review/back` does the same, then taps Show and shoots the answer (pinyin, buttons).
+ * card; `/review/back` does the same, then taps Show and shoots the answer (pinyin, buttons);
+ * `/review/help` also opens the ⓘ How to grade sheet.
  * `/review/back/<hanzi>` grades cards Good until one whose answer shows that hanzi (the round's
  * order varies), on the server's database: use it on the throwaway seeded one. The next scheme
  * reopens the same round, which resumes at that card, so both schemes show the same one. Shoot one
@@ -93,16 +94,24 @@ async function showAnswer(page: Page, timeout: number) {
   await page.getByTestId("card-back").waitFor({ timeout });
 }
 
+/** `/review/help` is `/review/back` with the ⓘ "How to grade" sheet open. */
+async function openHelp(page: Page, p: string) {
+  if (p !== "/review/help") return;
+  await page.getByRole("button", { name: "How to grade" }).click();
+  await page.getByRole("dialog", { name: "How to grade" }).waitFor();
+}
+
 async function open(page: Page, p: string) {
   const timeout = 120_000;
   const find = REVIEW_BACK_FIND.exec(p)?.[1];
-  if (p !== "/review/start" && p !== "/review/back" && !find)
+  if (p !== "/review/start" && p !== "/review/back" && p !== "/review/help" && !find)
     return page.goto(new URL(p, baseUrl).href, { waitUntil: "load", timeout });
   const resume = roundUrls.get(p);
   if (resume) {
     await page.goto(resume, { waitUntil: "load", timeout });
     await page.getByTestId("card-front").waitFor({ timeout });
-    return showAnswer(page, timeout);
+    await showAnswer(page, timeout);
+    return openHelp(page, p);
   }
   await page.goto(new URL("/", baseUrl).href, { waitUntil: "load", timeout });
   await page.getByRole("button", { name: /^(Start|Optional: another round)/ }).click();
@@ -110,7 +119,7 @@ async function open(page: Page, p: string) {
   await page.getByTestId("card-front").waitFor({ timeout });
   if (p === "/review/start") return;
   await showAnswer(page, timeout);
-  if (!find) return;
+  if (!find) return openHelp(page, p);
   const want = decodeURIComponent(find);
   // The answer's text without the ruby pinyin, so `泡打粉` matches `泡<rt>pào</rt>打…`.
   const shown = () =>
