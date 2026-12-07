@@ -19,6 +19,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { checkBreakdown } from "../domain/breakdown";
 import { newCardColumns } from "../domain/fsrs";
+import { phraseMatcher } from "../domain/search";
 import { derivedFields, examplesFor, type PhraseInput } from "../domain/phrase";
 import {
   computePinyin,
@@ -421,18 +422,8 @@ export async function listPhrases(db: Db, f: PhraseFilter = {}): Promise<Phrase[
     .from(phrase)
     .where(and(...where))
     .orderBy(desc(phrase.updatedAt));
-  const q = f.q?.trim().toLowerCase();
-  const qKey = q ? hanziKey(q) : "";
-  return rows.filter((p) => {
-    if (f.tag && !p.tags.includes(f.tag)) return false;
-    if (!q) return true;
-    return (
-      (qKey !== "" && p.hanziKey.includes(qKey)) ||
-      p.english.toLowerCase().includes(q) ||
-      (p.heardAs ?? "").toLowerCase().includes(q) ||
-      p.pinyin.some(([, s]) => s !== null && s.includes(q))
-    );
-  });
+  const matches = phraseMatcher(f.q ?? "");
+  return rows.filter((p) => (!f.tag || p.tags.includes(f.tag)) && matches(p));
 }
 
 /** Every tag in use, for the filter. */

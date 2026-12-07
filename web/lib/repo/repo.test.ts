@@ -176,6 +176,9 @@ describe("phrases", () => {
     expect((await listPhrases(db, { q: "压锅" })).map((p) => p.id)).toEqual([other]);
     expect((await listPhrases(db, { q: "cooker" })).map((p) => p.id)).toEqual([other]);
     expect((await listPhrases(db, { q: "guō" })).map((p) => p.id)).toEqual([other]);
+    // Regression: toneless pinyin across syllables, not only heard-as or a toned syllable.
+    expect((await listPhrases(db, { q: "Ya Guo" })).map((p) => p.id)).toEqual([other]);
+    expect((await listPhrases(db, { q: "guo1" })).map((p) => p.id)).toEqual([other]);
     expect(await listPhrases(db, { tag: "groceries" })).toEqual([]);
     expect(await allTags(db)).toEqual(["groceries"]);
 
