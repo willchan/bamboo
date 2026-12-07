@@ -300,8 +300,11 @@ export const config = {
      * fallback either way.
      */
     neural: {
-      /** Will's pick by ear in T1, from Xiaoxiao, Yunxi and Xiaoyi. */
-      voice: "zh-CN-XiaoyiNeural",
+      /**
+       * Xiaoxiao since §10 #121. T1's ear pick was Xiaoyi, which drops the -ng of a lone 4th-tone
+       * -eng syllable (秤 cheng4 sounded like che4).
+       */
+      voice: "zh-CN-XiaoxiaoNeural",
       /** What T1's listening clips used. */
       outputFormat: "audio-24khz-48kbitrate-mono-mp3",
       /** Slow replay: `playbackRate` on the normal clip (T1: indistinguishable from SSML -30%). */

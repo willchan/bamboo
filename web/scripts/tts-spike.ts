@@ -34,7 +34,7 @@ const PHRASES = [
   "我觉得宝宝今天长高了。",
 ];
 // TTS_VOICES overrides. An HD voice may reject phonemes; a failure is recorded, not fatal.
-const VOICES = (process.env.TTS_VOICES ?? "zh-CN-XiaoyiNeural").split(",");
+const VOICES = (process.env.TTS_VOICES ?? "zh-CN-XiaoxiaoNeural").split(",");
 // What the card would display after Gemini's merge / Will's override (the engine's computed default
 // is wrong for these). Per-character readings; anything absent uses the computed pinyin.
 const SHOWN: Record<string, string[]> = {

@@ -5,6 +5,14 @@ import { clipKey, parsePart, speechSsml, toSapi } from "./tts";
 
 const voice = config.audio.neural.voice;
 
+describe("neural voice (DESIGN §6.1, §10 #121)", () => {
+  it("isn't Xiaoyi, which drops the -ng of a lone 4th-tone -eng syllable", () => {
+    // Will heard 秤 (pinned cheng 4) as che4 and 剩 (sheng 4) without its -ng; Xiaoxiao and Yunxi
+    // kept it on the same SSML (Dec 2026 A/B).
+    expect(voice).toBe("zh-CN-XiaoxiaoNeural");
+  });
+});
+
 describe("speechSsml (DESIGN §6.1)", () => {
   // The bug that started T2: the device voice said cháng for 长了 while the card showed zhǎng le.
   it("pins 长了 to the card's displayed zhǎng, not the computed default", () => {
@@ -75,7 +83,7 @@ describe("clipKey", () => {
     expect(clipKey(voice, a)).toMatch(/^[0-9a-f]{64}$/u);
     expect(clipKey(voice, a)).toBe(clipKey(voice, a));
     expect(clipKey(voice, a)).not.toBe(clipKey(voice, b));
-    expect(clipKey(voice, a)).not.toBe(clipKey("zh-CN-XiaoxiaoNeural", a));
+    expect(clipKey(voice, a)).not.toBe(clipKey("zh-CN-YunxiNeural", a));
   });
 });
 
