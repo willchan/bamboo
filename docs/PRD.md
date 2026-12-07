@@ -164,7 +164,8 @@ words; characters still help. He already talks to his household's **OpenClaw** a
   and Easy leave the card where it was, and Again brings it back in tomorrow's round. It isn't the
   day's round (the reminder and Stats ignore it), so he can do it as often as he likes.
 - A card's front is just the prompt; tap it or the **Show** button to see the answer.
-- Phrases are added and edited on a **Phrases** page; **Up next** shows the ranked queue with
+- Phrases are added and edited on a **Phrases** page, whose search updates the list as he types
+  (hanzi, English or pinyin, tones and spaces optional) and whose filters apply on change; **Up next** shows the ranked queue with
   Move to top and Remove.
 - Grades: Again / Hard / Good / Easy (FSRS). Big buttons, one hand. Each says what it means
   (Again "forgot", Hard "struggled", Good "got it", Easy "instant"), because Hard is a pass: a new

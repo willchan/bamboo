@@ -1,6 +1,7 @@
 import { PHRASE_KINDS, PHRASE_STATUSES, type PhraseKind, type PhraseStatus } from "@bamboo/db";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PhraseSearch } from "@/components/phrase-search";
 import { requireUser } from "@/lib/auth/current";
 import { getDb } from "@/lib/repo/db";
 import { retireUnpickedAction } from "@/app/actions";
@@ -50,12 +51,18 @@ export default async function PhrasesPage({ searchParams }: PageProps<"/phrases"
           </Link>
         </header>
 
-        <form className="flex flex-col gap-2" role="search">
+        <PhraseSearch>
           <input
             type="search"
             name="q"
             defaultValue={q}
             placeholder="Search hanzi, pinyin, English"
+            aria-label="Search"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
             className="h-11 rounded-xl border border-border bg-card px-3"
           />
           <div className="flex gap-1.5">
@@ -89,14 +96,8 @@ export default async function PhrasesPage({ searchParams }: PageProps<"/phrases"
               ))}
               <option value="unpicked">unpicked</option>
             </select>
-            <button
-              type="submit"
-              className="h-10 shrink-0 rounded-lg border border-border px-3 text-sm"
-            >
-              Go
-            </button>
           </div>
-        </form>
+        </PhraseSearch>
 
         {retired !== null && Number.isInteger(retired) ? (
           <p role="status" data-testid="retired" className="text-sm text-muted">
@@ -129,9 +130,16 @@ export default async function PhrasesPage({ searchParams }: PageProps<"/phrases"
         ) : null}
 
         {phrases.length === 0 ? (
-          <p className="py-10 text-center text-muted">No phrases here yet.</p>
+          <p data-testid="no-phrases" className="py-10 text-center text-muted">
+            {q.trim() || kind || tag || status || unpicked
+              ? "No matching phrases."
+              : "No phrases here yet."}
+          </p>
         ) : (
-          <ul className="flex flex-col divide-y divide-border">
+          <ul
+            data-testid="phrase-list"
+            className="flex flex-col divide-y divide-border transition-opacity [[data-pending]~&]:opacity-60"
+          >
             {phrases.map((p) => (
               <li key={p.id}>
                 <Link href={`/phrases/${p.id}`} className="flex items-center gap-3 py-3">
