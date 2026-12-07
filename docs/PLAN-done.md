@@ -1550,3 +1550,63 @@ autoplays; airplane mode falls back to the device voice.
   and prod-copy dev servers blank `AZURE_SPEECH_KEY`, so shots and the prod copy never call Azure.
 - **Not checked here:** the iPhone (autoplay after the unlock in the installed PWA, 长了 says
   zhǎng, Slow, airplane fallback) is Will's, after the Vercel env and redeploy.
+
+## U1 — Usage on term cards
+
+**Goal.** A term card shows how the word is used and changed (下雨了, not 下了雨; 下大雨, not
+大下雨; 吃不完; 跟他结婚; 等一下), on the existing card, with no new cards and no new Gemini
+calls (agreed with Will 2026-12-07; DESIGN §10 #120).
+
+**Read.** DESIGN §2.1, §4.6, §5.5.2, §5.5.4, §6 *Review*, §10 #77, #103, #107, #109.
+
+**Build.**
+1. `worker/prompts/extract_turn.v9.md`: v8 plus, per term, 0–2 `usage` tags (`separable`,
+   `complement`, `adjective`, `needs-preposition`, `soften`), `split` for separable terms
+   (`下|雨`), and a `label` per example (`past`, `not`, `stronger`, `split`, `question`,
+   `measure`, `can/can't`, `with-person`, `compare`, `gentler`, `how-long`). One or two examples
+   for untagged words, up to four for tagged ones. The new fields are optional in the schema, so
+   sentences and untagged nouns send nothing extra.
+2. `shared/src/contracts/extract.ts`: `USAGE_TAGS`, `EXAMPLE_LABELS`,
+   `ModelExtractTurnResultV9`; `ExtractItem.usage`/`split`, `ExtractItemExample.label`
+   (optional, API stays backward compatible). `shared/src/config.ts`:
+   `maxExamplesPerItem` 3 → 4, `maxUsageTags` 2; `trimToCaps` cuts `usage`.
+3. `worker/src/extract.ts`: v9 schema, `fromModelV9`. Tests in `worker/src/*.test.ts`.
+4. `web/lib/domain/usage.ts` (pure, tested): split parsing, the split-form "contains the term"
+   check, one evidence check per tag, label validation, the chip text and static rule notes.
+   `web/lib/domain/queue.ts`: `validateExtraction`, `planMerge`, `planReextract` keep only tags
+   shown by the final examples. `web/lib/config.ts`: `phrase.maxExamples` 3 → 4,
+   `usage.maxSplitGap`.
+5. `db/src/schema/phrases.ts`: `phrase.usage` json null (`{tags, split}`), migration
+   `0013` (expand only); `PhraseExample.label`. `web/lib/repo/capture.ts` writes it.
+6. Card back (`web/components/review-session.tsx`, `web/lib/repo/review.ts`): tag chips that open
+   the tag's rule note; the first two examples with their labels; the rest under "+N more",
+   closed by default. Seed (`web/scripts/seed-data.ts`): a tagged term and an untagged noun.
+7. Docs: DESIGN §2.1, §4.6, §5.5.2, §5.5.4, §6, §10 #120; PRD card back; this section.
+
+**Acceptance.** `pnpm lint && pnpm typecheck && pnpm test && pnpm --filter web build`; seeded
+shots of a tagged and an untagged card back, light and dark, "+N more" closed and open. After
+merge on the Mac: `make mac-update`, `gemini-probe` (new enums: watch for "too many states",
+H7), then `backfill --all` on the paid key.
+
+**Notes.**
+- Usage lives in a new `phrase.usage` column (`0013_phrase_usage`, expand only); example labels
+  in the existing `examples` json, so no migration for them. Both are optional in the API
+  contract, so an older worker keeps working.
+- `split` comes back as the term with a bar (`下|雨`) rather than an index: it is checked against
+  the term (`parseSplit`), and Gemini counts characters badly.
+- The tag checks use the markers agreed with Will, in `config.usage`. `soften` also accepts
+  看一看 and 散散步 (the verb's first character doubled). A split example is accepted as
+  "containing the term" only when Gemini tagged the term `separable` with a valid split.
+- Caps: `maxExamplesPerItem` and `config.phrase.maxExamples` 3 → 4 for every term (the prompt
+  asks for one or two on untagged words); tests that hard-coded 3 now read the config.
+- A merge (a later import) unions the stored and new tags; a re-run with examples replaces them;
+  both re-check against the final examples (`recheckedUsage`).
+- Card back: revealed, the card is a `div`, not the disabled reveal button, so the chips and the
+  "+N more" fold are real controls. Examples now show two (with or without a breakdown) instead
+  of "all with a breakdown, else one".
+- `extraction` events gain `usage_dropped` and `labels_dropped`, summed by the backfill report.
+- `pnpm --filter web shot` gained `/review/more/<hanzi>`; the seed gained `下雨` (tagged, four
+  labeled examples), appended last so the other seeds keep their due times.
+- Fixed in passing: DESIGN §10 #119 had landed under Appendix B; it is back in the table.
+- Pending on the Mac after merge: `make mac-update`, `gemini-probe` (the new enums), and
+  `backfill --all` on the paid key.

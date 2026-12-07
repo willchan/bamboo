@@ -49,7 +49,7 @@ export interface TrimCounts {
   items: number;
   /** Examples past `maxExamplesPerItem`, over all items. */
   examples: number;
-  /** Tags past `maxTags`, over all items. */
+  /** Tags past `maxTags` and usage tags past `maxUsageTags`, over all items. */
   tags: number;
   /** Breakdowns with more than `maxBreakdownParts` parts (the breakdown is dropped). */
   breakdowns: number;
@@ -84,6 +84,7 @@ export function trimToCaps(json: unknown): { value: unknown; trimmed: TrimCounts
     if (Array.isArray(out.examples))
       out.examples = cut(out.examples, E.maxExamplesPerItem, "examples");
     if (Array.isArray(out.tags)) out.tags = cut(out.tags, E.maxTags, "tags");
+    if (Array.isArray(out.usage)) out.usage = cut(out.usage, E.maxUsageTags, "tags");
     if (
       isObj(out.breakdown) &&
       Array.isArray(out.breakdown.parts) &&

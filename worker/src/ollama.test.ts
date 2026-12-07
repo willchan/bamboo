@@ -87,7 +87,7 @@ describe("OllamaClient", () => {
   });
 });
 
-describe("checkReply (v8 → the API's contract)", () => {
+describe("checkReply (v9 → the API's contract)", () => {
   it("maps examples, the breakdown's summary, and keeps or drops pinyin", () => {
     const r = checkReply(VALID);
     if (!r.ok) throw new Error(r.errors);
@@ -102,6 +102,34 @@ describe("checkReply (v8 → the API's contract)", () => {
     const fallback = checkReply(VALID, { keepPinyin: false });
     expect(fallback.ok && fallback.result.items[0]!.pinyin).toBeNull();
     expect(fallback.ok && fallback.result.items[0]!.examples![0]!.pinyin).toBeNull();
+  });
+
+  it("v9 (§10 #120): passes a term's usage, split and example labels; none on a sentence", () => {
+    const v = JSON.parse(VALID) as { items: Record<string, unknown>[] };
+    const term = v.items[0]! as { examples: Record<string, unknown>[] };
+    const reply = {
+      ...v,
+      items: [
+        {
+          ...term,
+          usage: ["separable"],
+          split: "高|压锅",
+          examples: term.examples.map((e) => ({ ...e, label: "past" })),
+        },
+        { ...term, kind: "sentence", hanzi: "好的", usage: ["soften"], split: "好|的" },
+      ],
+    };
+    const r = checkReply(JSON.stringify(reply));
+    if (!r.ok) throw new Error(r.errors);
+    expect(r.result.items[0]).toMatchObject({ usage: ["separable"], split: "高|压锅" });
+    expect(r.result.items[0]!.examples![0]!.label).toBe("past");
+    expect(r.result.items[1]!.usage).toBeUndefined();
+    expect(r.result.items[1]!.split).toBeUndefined();
+    // Off-list values are refused by the schema (the repair turn fixes them).
+    const bad = { ...reply, items: [{ ...reply.items[0], usage: ["idiom"] }] };
+    expect(checkReply(JSON.stringify(bad)).ok).toBe(false);
+    // Untagged items stay as compact as v8's: the new fields are optional.
+    expect(checkReply(VALID).ok).toBe(true);
   });
 
   it("accepts a valid result and explains an invalid one by path", () => {

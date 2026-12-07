@@ -23,6 +23,34 @@ export const PHRASE_TAGS = [
   "polite",
 ] as const;
 
+/**
+ * extract_turn.v9 (DESIGN §5.5.2, §10 #120): how a term changes in use. At most
+ * `maxUsageTags` per term; the engine keeps a tag only when an example shows it.
+ */
+export const USAGE_TAGS = [
+  "separable",
+  "complement",
+  "adjective",
+  "needs-preposition",
+  "soften",
+] as const;
+export type UsageTag = (typeof USAGE_TAGS)[number];
+/** extract_turn.v9: what each example shows. The engine drops any other label. */
+export const EXAMPLE_LABELS = [
+  "past",
+  "not",
+  "stronger",
+  "split",
+  "question",
+  "measure",
+  "can/can't",
+  "with-person",
+  "compare",
+  "gentler",
+  "how-long",
+] as const;
+export type ExampleLabel = (typeof EXAMPLE_LABELS)[number];
+
 export const ExtractTurnInput = z.object({
   turn_id: z.string(),
   conversation_title: z.string().nullable(),
@@ -45,7 +73,11 @@ const ModelReading = z.array(z.string().min(1).max(12)).max(200);
  * §5.5.3b, §10 #107). Never stored as such: the engine merges it per syllable with the computed
  * reading, as it does a phrase's. Absent for Ollama results and older prompts.
  */
-export const ExtractItemExample = ExtractExample.extend({ pinyin: ModelReading.nullish() });
+export const ExtractItemExample = ExtractExample.extend({
+  pinyin: ModelReading.nullish(),
+  /** extract_turn.v9: what the example shows (`EXAMPLE_LABELS`; the engine drops others). */
+  label: z.string().max(20).nullish(),
+});
 export type ExtractItemExample = z.infer<typeof ExtractItemExample>;
 
 export const ExtractItem = z.object({
@@ -83,6 +115,10 @@ export const ExtractItem = z.object({
    * ask for it. The engine keeps it only if it matches the item's hanzi exactly.
    */
   breakdown: PhraseBreakdown.nullish(),
+  /** extract_turn.v9, terms only: `USAGE_TAGS` (the engine drops others and unshown ones). */
+  usage: z.array(z.string().max(24)).max(5).nullish(),
+  /** extract_turn.v9, separable terms: the term with `|` at the split point (`下|雨`). */
+  split: z.string().max(41).nullish(),
 });
 export type ExtractItem = z.infer<typeof ExtractItem>;
 
@@ -169,3 +205,24 @@ export const ModelExtractTurnResultV8 = z.object({
   items: z.array(ModelExtractItemV8).max(sharedConfig.extraction.maxItems),
 });
 export type ModelExtractTurnResultV8 = z.infer<typeof ModelExtractTurnResultV8>;
+
+/**
+ * extract_turn.v9's output schema (DESIGN §5.5.2, §10 #120): v8's, with a term's `usage` tags,
+ * `split` (separable terms) and each example's `label`. All three are optional, so a sentence or
+ * an untagged noun costs no extra output tokens.
+ */
+export const ModelExtractExampleV9 = ModelExtractExampleV8.extend({
+  label: z.enum(EXAMPLE_LABELS).optional(),
+});
+export const ModelExtractItemV9 = ModelExtractItemV4.extend({
+  examples: z.array(ModelExtractExampleV9).max(sharedConfig.extraction.maxExamplesPerItem),
+  usage: z.array(z.enum(USAGE_TAGS)).max(sharedConfig.extraction.maxUsageTags).optional(),
+  split: z.string().max(41).optional(),
+});
+export type ModelExtractItemV9 = z.infer<typeof ModelExtractItemV9>;
+
+export const ModelExtractTurnResultV9 = z.object({
+  turn_kind: z.enum(TURN_KINDS),
+  items: z.array(ModelExtractItemV9).max(sharedConfig.extraction.maxItems),
+});
+export type ModelExtractTurnResultV9 = z.infer<typeof ModelExtractTurnResultV9>;

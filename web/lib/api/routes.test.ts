@@ -743,7 +743,44 @@ describe("extract results", () => {
     expect(ollama.flags).toContain("example_dropped");
   });
 
-  it("merges into a queued phrase and re-scores it; examples stay capped at 3", async () => {
+  it("stores a term's checked usage and example labels (extract_turn.v9, §10 #120)", async () => {
+    await oneTurn(
+      { user_text: "how do I say it rained", reply_text: "下雨 = to rain.", position: 0 },
+      "u1",
+    );
+    const j = (await db.select().from(job)).find((x) => x.status === "leased")!;
+    const r = await done(
+      j.id,
+      j.attempt,
+      {
+        turn_kind: "say",
+        items: [
+          term("下雨", "to rain", {
+            usage: ["separable", "soften"],
+            split: "下|雨",
+            examples: [
+              { hanzi: "外面下雨了。", english: "It's raining.", label: "past" },
+              { hanzi: "今天下大雨。", english: "Heavy rain today.", label: "stronger" },
+              { hanzi: "明天会下雨吗？", english: "Will it rain?", label: "someday" },
+            ],
+          }),
+        ],
+      },
+      "extract_turn.v9",
+      "gemini-3.8-flash",
+    );
+    expect(r.status).toBe(200);
+    const [p] = await db.select().from(phrase).where(eq(phrase.hanzi, "下雨"));
+    // soften isn't shown by any example; the off-list label is dropped.
+    expect(p!.usage).toEqual({ tags: ["separable"], split: 1 });
+    expect(p!.examples.map((e) => [e.hanzi, e.label])).toEqual([
+      ["外面下雨了。", "past"],
+      ["今天下大雨。", "stronger"],
+      ["明天会下雨吗？", undefined],
+    ]);
+  });
+
+  it("merges into a queued phrase and re-scores it; examples stay capped at config.phrase.maxExamples", async () => {
     // Distinct uses: rewordings of one sentence would collapse to one (§10 #103).
     const sentences = [
       "放一勺泡打粉。",
@@ -769,7 +806,7 @@ describe("extract results", () => {
     expect(p!.baseScore).toBeCloseTo(
       14 + frequencyPoints({ kind: "term", tags: [], hanziKey: "泡打粉" }),
     );
-    expect(p!.examples.map((e) => e.hanzi)).toEqual(sentences.slice(0, 3));
+    expect(p!.examples.map((e) => e.hanzi)).toEqual(sentences.slice(0, config.phrase.maxExamples));
     expect(await db.select().from(card)).toHaveLength(1);
   });
 

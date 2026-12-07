@@ -97,7 +97,8 @@ candidate table. A phrase waits in the queue (`queued`) until it's introduced.
 | `english` | text | meaning (term) or intent (frame/sentence) |
 | `addressee` | text null | **unused** since §10 #63: not written or shown; to be dropped in a later PR |
 | `heard_as` | text null | what Will typed when decoding ("podafen") |
-| `examples` | json `{hanzi, english \| null, turn_id \| null, pinyin?, pinyin_sources?}[]` | ≤ `config.phrase.maxExamples` (3); terms only; no two that reword each other; hanzi verbatim from the turn up to v6, written by Gemini since v7 (§4.6, §10 #103); English from the reply or, since v6, translated (§10 #100); since v8 (§10 #107) `pinyin` and `pinyin_sources` (shapes as the phrase's columns) hold the example's merged reading, absent on older examples and until a Gemini reading has been merged (then the card computes it) |
+| `examples` | json `{hanzi, english \| null, turn_id \| null, pinyin?, pinyin_sources?}[]` | ≤ `config.phrase.maxExamples` (3); terms only; no two that reword each other; hanzi verbatim from the turn up to v6, written by Gemini since v7 (§4.6, §10 #103); English from the reply or, since v6, translated (§10 #100); since v8 (§10 #107) `pinyin` and `pinyin_sources` (shapes as the phrase's columns) hold the example's merged reading, absent on older examples and until a Gemini reading has been merged (then the card computes it); since v9 (§10 #120) `label?`: what the example shows, one of `EXAMPLE_LABELS` (past, not, stronger, split, question, measure, can/can't, with-person, compare, gentler, how-long), absent when none; ≤ 4 since v9 |
+| `usage` | json null | since extract_turn.v9 (§10 #120, migration `0013_phrase_usage`): a term's usage tags `{tags: UsageTag[] (≤ 2 of separable, complement, adjective, needs-preposition, soften), split: int \| null}`, each tag kept only when one of its examples shows it (§4.6 step 3b); `split` is the number of key characters before a separable term's split point (1 for 下\|雨). Null for sentences and untagged terms |
 | `note` | text null | short usage note; from extraction, who the wording is for when that changes it (§5.3) |
 | `breakdown` | json null | the card back's breakdown (§5.5.4, H3): terms `{parts: [{hanzi, gloss}] (per character), meaning}`, sentences `{parts: [{hanzi, gloss}] (per word), note}`; contract `PhraseBreakdown` (`shared/src/contracts/breakdown.ts`). No pinyin stored: each part's is sliced from the displayed pinyin. Null when there's none or it failed the checks |
 | `tags` | json `string[]` | domains: `feeding`, `baby`, `food`, `groceries`, `household`, `toddler`, `units`, … |
@@ -490,8 +491,10 @@ On `extract_turn` completion, for each raw item:
    older worker or the Ollama fallback on an older prompt might send one).
 2. Keep `heard_as` only if it occurs (case-insensitive, spaces ignored) in `user_text`;
    otherwise null it and flag `heard_as_dropped`.
-3. Keep each example (terms only; v4 sends up to 3 as `examples`, older prompts one `example`)
-   only if it is **sourced**, **and** contains the term's `hanzi_key` **and** spells
+3. Keep each example (terms only; v4 sends up to 3 as `examples`, v9 up to 4, older prompts one
+   `example`) only if it is **sourced**, **and** contains the term's `hanzi_key` (since v9, for a
+   term Gemini tagged `separable` with a valid `split`, also split apart: the first half, 1 to
+   `config.usage.maxSplitGap` (4) characters, then the second half, 下大雨 for 下雨) **and** spells
    no word in romanization (`isLearnableExample`: no run of `config.phrase.romanizedMinLetters`
    (2) Latin letters with a lowercase one, so a quoted mishearing like “qincai”, pinyin or an
    English gloss in brackets fails
@@ -511,6 +514,17 @@ On `extract_turn` completion, for each raw item:
      applies when a merge adds examples (`mergeExamples`: a shorter rewording can replace a
      stored one), and on the review card, so older phrases holding three rewordings of one
      question show one without a data change.
+   - **Labels** (v9): an example's `label` is kept only if it's on `EXAMPLE_LABELS`; others are
+     dropped and counted (`labels_dropped`).
+   - **3b. Usage tags** (v9, `web/lib/domain/usage.ts`, §10 #120): terms only (any on a sentence
+     is dropped), known tags, at most `maxUsageTags` (2), each kept only when at least one kept
+     example shows it (`showsUsage`, markers in `config.usage`): `separable`, the term split apart
+     (needs a valid `split`, `下|雨`); `complement`, 得 or 不 inside the term (吃不完);
+     `adjective`, an example with 比 or 得; `needs-preposition`, 跟/给/向/对 before the term
+     (跟他结婚); `soften`, 一下 after the term or the verb doubled (看看, 看一看, 散散步). Dropped
+     tags count as `usage_dropped`. A merge re-checks the stored and new tags against the merged
+     examples, and a re-run with examples re-checks its own (`recheckedUsage`), so a tag never
+     outlives the example that showed it.
    - **Caps per turn** (`config.extraction`, applied after the checks above, in the model's
      order): an `errand` turn keeps its first `errandMaxItems` (3; 1 before H4) items; a `say` turn
      keeps its first `sayMaxTerms` (5; 2 before H4) terms (its sentence is kept). Drops are counted as
@@ -1452,6 +1466,21 @@ examples found in the turn). Pinyin for examples is computed, with the phrase's 
 same sentence only fills one left empty, §10 #109; none keeps the old), so `backfill --all` (§5.5.6) gives older cards written examples. Same
 schema; the Gemini probe checks it after deploy.
 
+**v9 (§10 #120): how a term changes.** Cards taught a term as a fixed chunk: Will knew 下雨 but
+not "it rained" (下雨了, not 下了雨) or "heavy rain" (下大雨, not 大下雨). v9 asks, per term, for
+0–2 `usage` tags (`separable`, `complement`, `adjective`, `needs-preposition`, `soften`), a
+`split` for separable terms (`下|雨`), and each example's `label` (what it shows: past, not,
+stronger, split, question, measure, can/can't, with-person, compare, gentler, how-long). One or
+two examples for an untagged word, up to four for a tagged one. Schema
+`ModelExtractTurnResultV9` (v8's plus those three, all optional, so sentences and untagged nouns
+cost no extra output); still one request per turn. The prompt grew about 10% over v8. The engine
+keeps a tag only when an example shows it and a label only from the list (§4.6 step 3b). The
+back shows each tag as a chip ("离合词 · 下…雨") that opens the tag's one static rule note
+(`USAGE_NOTES`, the same text on every card with the tag), the first `config.usage.shownExamples`
+(2) examples with their labels, and the rest under "+N more", closed by default (§6). A
+`backfill --all` re-run (§5.5.6) tags older cards; the Gemini probe checks the new enums after
+deploy ("too many states", H7).
+
 #### 5.5.5 New cards: learned while fresh (H2; §10 #79)
 
 **Built (H2b):** moved into §4.4 (`newPerDay` 30), §4.6 *Queue order* and §4.7. What follows is
@@ -1684,10 +1713,14 @@ full-screen.
   - **Breakdown** (§5.5.4, both card types): when the phrase has one, the back shows it under the
     hanzi in a card: each character (terms) or word (sentences) with its pinyin, sliced from the
     card's own displayed pinyin (`breakdownView`), and its gloss below; then the term's meaning or
-    the sentence's note. A term with a breakdown shows all its examples (up to 3, rewordings of one
-    another collapsed to the shortest, §10 #103), each with pinyin
-    and English; without a breakdown the back is as before (the first example only). If the
-    pinyin no longer lines up with the parts, no breakdown is shown.
+    the sentence's note. If the pinyin no longer lines up with the parts, no breakdown is shown.
+  - **Usage and examples** (§5.5.4, §10 #120): a tagged term shows its usage chips under the
+    hanzi; tapping one opens its rule note below the chips (one at a time). A term's examples
+    (up to 4, rewordings of one another collapsed to the shortest, §10 #103) each show pinyin,
+    English and, since v9, their label as a small badge; the first two are always shown (with or
+    without a breakdown), the rest fold under "+N more", closed on every new card. Revealed, the
+    card is a plain container rather than the reveal button, so the chips and the fold are their
+    own controls.
   - The back has 4 grade buttons (with their next interval shown) and slow-replay. A new card's
     first back also shows **Not useful** and **Already know**.
 - **Up next** (`/queue`): the queue, freshest first (§4.6); each row shows hanzi, English, "heard: …",
@@ -2139,8 +2172,10 @@ remote-database writes. Ported from PandaBase (its PRs #41, #47, #50, #52).
   `/review/start` (Start, then the first card), `/review/back` (the same, then Show), and
   `/review/back/<hanzi>` (grades cards Good until one whose answer shows that hanzi; the dark pass
   reopens the same round, so both themes show that card; one `/review/…` path per run; it writes
-  to the server's database, so only on the throwaway seeded one). The seed has breakdowns on
-  `辅食` (term) and `宝宝喝完奶了` (sentence). It prints
+  to the server's database, so only on the throwaway seeded one); `/review/more/<hanzi>` is the
+  same with "+N more" and the first usage chip opened. The seed has breakdowns on
+  `辅食` (term) and `宝宝喝完奶了` (sentence), and a tagged term with four labeled examples,
+  `下雨` (§10 #120). It prints
   every console error, page error, failed request and HTTP status ≥ 400, and exits 1 if there were
   any.
 - `pnpm --filter web test:e2e` runs a second Playwright project, `seeded` (`web/e2e/seeded/`), on
@@ -2340,6 +2375,8 @@ bamboo/
 | 116 | A `pinyin` attempt that fails because Gemini is unavailable isn't an attempt: the worker reports `released` (new `CompleteRequest` status) and the engine requeues it with `attempt - 1` | 25 of 422 pinyin jobs ended `failed` after 3 attempts, all from 503s, timeouts or the daily quota, so their phrases kept the dictionary reading for good (e.g. a structural 得 as dé). Gemini being down says nothing about the job. Counting stays for real failures (invalid result, refusal, lease expiry) so a bad job still ends. Expand-compatible: an old worker keeps sending `failed`; the engine deploys first. A data migration requeues the existing transient failures. Extract jobs unchanged (they fall back to Ollama). The 2026-12-04 "daily quota used up" right after a timeout was not a bug: the limiter counts every request sent, retries and timeouts included, against the free key's 20 a day; only Google's per-day 429 or that count sets the state. | Not adding a retry cap for releases: Gemini's rest (10 min) and the quota wait already pace claims |
 | 117 | `worker-install` uses the launchd domain the worker is loaded in (`gui/<uid>`, then `user/<uid>`), else `gui/<uid>`; launchd's "125: Domain does not support specified action" there means `openclaw-agent` isn't logged in at the Mac, and the script stops and says so. `mac-update` restarts the worker whenever HEAD differs from the commit it was last started on (`~/.config/bamboo/worker.commit`), or with `KICKSTART=1` | On 2026-12-05 `make mac-update` over `ssh agent` pulled, then failed to bootstrap in `gui/<uid>`, so `agent-install` never ran; a re-run saw no new commits and only printed "kept". Diagnosis (states only): `openclaw-agent` had no GUI login session, so none of its LaunchAgents ran (the gateway, PandaBase's jobs, the worker; last heartbeat the day before). A first fix fell back to `user/<uid>`, but launchd refuses that account's bootstraps there ("5: Input/output error", even for a trivial job with `LimitLoadToSessionType` `Background`), so it was removed for a clear message. The stamp makes a restart survive a failed run | A `user/<uid>` fallback (refused by launchd, above). A LaunchDaemon with `UserName` (survives without a login, but needs `sudo` to install and differs from how the host runs the gateway, which the worker should follow) |
 | 118 | **Neural TTS health alert**: the engine decides from recent `tts_synth` events (pure, `web/lib/domain/tts-health.ts`) that neural audio is broken (any 401/403 since the last ok, or 5 other failures in a row; 429s and timeouts alone never) or recovered (an ok), records each change in a new `alert` table, and serves it with `GET /api/agent/notifications` as `alerts`; `bamboo-tools replies` marks it delivered (`POST /api/agent/alerts/{id}/delivered`) and prints it for `#bamboo`. Stats shows "Voice: Device fallback" while broken (§6.1) | In Dec 2026 every Azure request failed with 401 for 8 days (543 `tts_synth` events, none ok) and nobody noticed: the PWA fell back to Web Speech silently, by design, and misread polyphones. Reusing the notifications poll adds no request and keeps #110's polling cost; an hour's latency is fine for an outage measured in days. Checking on the poll rather than on each synth keeps the request path untouched. A table rather than `setting` keys gives delivery the same shape as imports' `notified_at` and a history of outages. Auth statuses trip at once because they never heal by themselves; throttling and timeouts do, so they don't count |
+| 119 | Grade buttons carry a one-word meaning (forgot / struggled / got it / easy) and an ⓘ **How to grade** sheet explains the rubric; no scheduling or `config.fsrs` change | Will was grading new cards Hard when he meant "I didn't know it". In FSRS Hard is a pass, so a new card graded Hard then Good lands about 8 days out, Again then Good 1 day; in prod Again was almost never used (counts only). He didn't know the rubric, so the UI states it instead of retuning FSRS |
+| 120 | extract_turn.v9: per term, 0–2 **usage tags** from a fixed list (separable, complement, adjective, needs-preposition, soften), a `split` for separable terms and a fixed-list **label** per example; up to 4 examples for a tagged term. The engine keeps a tag only when an example shows it (pure checks, `web/lib/domain/usage.ts`), accepts a separable term's split form as "containing the term", stores `phrase.usage` (expand-only) and `examples[].label`. The card back shows chips with one static rule note per tag and folds examples past the second under "+N more" (§4.6 step 3b, §5.5.4, §6) | Will's call (2026-12-07): he knew 下雨 but not 下雨了 or 下大雨; the same gap holds for 吃不完, 天冷了/比, 跟他结婚 and 等一下. It belongs on the existing card, not new cards. Enums and no free text per tag keep the schema and output compact on the free key; optional fields mean sentences and untagged nouns cost nothing extra. Checking tags against examples keeps the same rule as hanzi and breakdowns: nothing Gemini claims is stored without evidence in the card. Static notes (not Gemini-written) are the same on every card, so they can't drift or be wrong per word | A tag-specific free-text note from Gemini (more tokens, unverifiable); new cards per variation (more reviews, and the gap is about one word); a separate Gemini call (doubles requests on the free key) |
 
 ## Appendix A — Synthetic fixtures
 
@@ -2383,4 +2420,3 @@ Not required. Saving this once in Gemini (Settings → Saved info) makes extract
 > I'd say it to that person, and use key words in a short example sentence. If I'm guessing at a
 > word someone said, name the word in characters first. Keep key-term lists to the 3 most useful
 > words.
-| 119 | Grade buttons carry a one-word meaning (forgot / struggled / got it / easy) and an ⓘ **How to grade** sheet explains the rubric; no scheduling or `config.fsrs` change | Will was grading new cards Hard when he meant "I didn't know it". In FSRS Hard is a pass, so a new card graded Hard then Good lands about 8 days out, Again then Good 1 day; in prod Again was almost never used (counts only). He didn't know the rubric, so the UI states it instead of retuning FSRS |

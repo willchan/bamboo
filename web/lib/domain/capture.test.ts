@@ -148,6 +148,7 @@ describe("validateExtraction", () => {
         pinyin: null,
         tags: ["baby"],
         breakdown: null,
+        usage: null,
         flags: [],
       },
     ]);
@@ -332,10 +333,13 @@ describe("isLearnableExample", () => {
 
 describe("mergeExamples", () => {
   const ex = (hanzi: string) => ({ hanzi, english: null, turn_id: null });
-  it("appends unless the key is there, keeping at most 3", () => {
+  it("appends unless the key is there, keeping at most maxExamples", () => {
     expect(mergeExamples([ex("一")], ex("一！"))).toEqual([ex("一")]);
     expect(mergeExamples([ex("一")], null)).toEqual([ex("一")]);
-    expect(mergeExamples([ex("一"), ex("二"), ex("三")], ex("四"))).toHaveLength(3);
+    expect(mergeExamples([ex("一"), ex("二"), ex("三")], ex("四"), "", 3)).toHaveLength(3);
+    expect(mergeExamples([ex("一"), ex("二"), ex("三"), ex("四")], ex("五"))).toHaveLength(
+      config.phrase.maxExamples,
+    );
     expect(mergeExamples([ex("一")], ex("二"), "", 5)).toHaveLength(2);
   });
   it("fills in a kept example's missing English from a matching one, never replacing English", () => {

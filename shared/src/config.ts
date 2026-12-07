@@ -14,8 +14,13 @@ export const sharedConfig = {
      * plus several terms.
      */
     maxItems: 12,
-    /** extract_turn.v4: examples per term (the engine keeps at most `config.phrase.maxExamples`). */
-    maxExamplesPerItem: 3,
+    /**
+     * Examples per term (the engine keeps at most `config.phrase.maxExamples`). 4 since
+     * extract_turn.v9: a tagged term shows each way it changes (DESIGN §10 #120).
+     */
+    maxExamplesPerItem: 4,
+    /** extract_turn.v9: usage tags per term (`USAGE_TAGS`). */
+    maxUsageTags: 2,
     /** `english` is at most this long. */
     maxEnglishChars: 120,
     /** The engine keeps at most this many tags per item, all from `PHRASE_TAGS`. */

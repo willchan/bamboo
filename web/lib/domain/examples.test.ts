@@ -185,3 +185,96 @@ describe("validateExtraction: written examples (extract_turn.v7)", () => {
     expect(validateExtraction(turn, copied, config.extraction, written).sentencePromoted).toBe(1);
   });
 });
+
+describe("validateExtraction: usage tags and labels (extract_turn.v9, §10 #120)", () => {
+  const turn = { userText: "how do I say it rained", replyText: "下雨 = to rain." };
+  const written = { writtenExamples: true };
+  const result = (
+    o: { usage?: string[]; split?: string; kind?: "term" | "sentence" },
+    examples: { hanzi: string; english: string | null; label?: string }[],
+  ) => ({
+    turn_kind: "say" as const,
+    items: [
+      {
+        kind: o.kind ?? ("term" as const),
+        hanzi: "下雨",
+        english: "to rain",
+        note: null,
+        heard_as: null,
+        example: null,
+        examples,
+        usefulness: 4,
+        tags: [],
+        usage: o.usage,
+        split: o.split,
+      },
+    ],
+  });
+  const ex = (hanzi: string, label?: string) => ({ hanzi, english: "x", label });
+
+  it("regression: a separable term's split example (下大雨) is kept and keeps the tag", () => {
+    const v = validateExtraction(
+      turn,
+      result({ usage: ["separable"], split: "下|雨" }, [
+        ex("外面下雨了。", "past"),
+        ex("今天下大雨。", "stronger"),
+      ]),
+      config.extraction,
+      written,
+    );
+    const item = v.items[0]!;
+    expect(item.examples.map((e) => [e.hanzi, e.label])).toEqual([
+      ["外面下雨了。", "past"],
+      ["今天下大雨。", "stronger"],
+    ]);
+    expect(item.usage).toEqual({ tags: ["separable"], split: 1 });
+    expect(v.usageDropped).toBe(0);
+  });
+
+  it("without the separable tag or a valid split, a split example doesn't contain the term", () => {
+    for (const o of [
+      {},
+      { usage: ["separable"], split: "下雨" },
+      { usage: ["soften"], split: "下|雨" },
+    ]) {
+      const v = validateExtraction(
+        turn,
+        result(o, [ex("今天下大雨。")]),
+        config.extraction,
+        written,
+      );
+      expect(v.items[0]!.examples).toEqual([]);
+      expect(v.items[0]!.usage).toBeNull();
+    }
+  });
+
+  it("drops a tag no kept example shows, off-list labels, and any usage on a sentence", () => {
+    const v = validateExtraction(
+      turn,
+      result({ usage: ["separable", "complement"], split: "下|雨" }, [
+        ex("外面下雨了。", "future"),
+      ]),
+      config.extraction,
+      written,
+    );
+    expect(v.items[0]!.usage).toBeNull();
+    expect(v.usageDropped).toBe(2);
+    expect(v.items[0]!.examples[0]!.label).toBeUndefined();
+    expect(v.labelsDropped).toBe(1);
+    const s = validateExtraction(
+      { userText: "x", replyText: "下雨了。" },
+      {
+        ...result({ usage: ["soften"] }, []),
+        items: [
+          {
+            ...result({ usage: ["soften"] }, []).items[0]!,
+            kind: "sentence" as const,
+            hanzi: "下雨了。",
+          },
+        ],
+      },
+    );
+    expect(s.items[0]!.usage).toBeNull();
+    expect(s.usageDropped).toBe(1);
+  });
+});

@@ -1,6 +1,7 @@
 // Rounds and grading: loads the scheduling state, calls the pure round logic (domain/session.ts)
 // and FSRS (domain/fsrs.ts), and writes cards, review logs, rounds and events.
 import { breakdownView, type BreakdownView } from "../domain/breakdown";
+import { labelText, usageChips, type UsageChipView } from "../domain/usage";
 import {
   card,
   event,
@@ -211,6 +212,8 @@ export interface ExampleView {
   hanzi: string;
   english: string | null;
   pinyin: PinyinPairs;
+  /** How its label reads on the card ("past", "can / can't"); null when it has none (§10 #120). */
+  label: string | null;
   /** Its neural clip (DESIGN §6.1); null while neural TTS is off. */
   audioUrl: string | null;
 }
@@ -232,6 +235,8 @@ export interface ReviewCardView {
   note: string | null;
   /** The card back's breakdown with each part's pinyin (DESIGN §5.5.4); null when there's none. */
   breakdown: BreakdownView | null;
+  /** A term's usage chips, each with its rule note (§5.5.4, §10 #120); empty when untagged. */
+  usage: UsageChipView[];
   /** Grade → label of the next interval ("10m", "4d"). */
   intervals: Record<Grade, string>;
   /**
@@ -287,9 +292,14 @@ async function cardView(
     hanzi: p.hanzi,
     pinyin,
     audioUrl: clips.phrase,
-    examples: speech.examples.map((e, i) => ({ ...e, audioUrl: clips.examples[i] ?? null })),
+    examples: speech.examples.map((e, i) => ({
+      ...e,
+      label: labelText(e.label),
+      audioUrl: clips.examples[i] ?? null,
+    })),
     note: p.note,
     breakdown: breakdownView(p.breakdown, pinyin),
+    usage: p.kind === "term" ? usageChips(p.hanzi, p.usage) : [],
     ...(practiceDayEnd === null
       ? await intervalPreview(c, now)
       : practicePreview(c, now, practiceDayEnd)),

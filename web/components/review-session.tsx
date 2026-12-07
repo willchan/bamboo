@@ -394,6 +394,18 @@ function RoundSession({
 
   const position = Math.min(index + 1, cards.length);
 
+  const cardFront =
+    current.type === "say" ? (
+      <p className="text-2xl font-semibold" data-testid="card-front">
+        {current.english}
+      </p>
+    ) : (
+      // No "you heard" hint on the front: it repeats Will's own mishearing (DESIGN §10 #59).
+      <span className="text-5xl" aria-hidden data-testid="card-front">
+        🔊
+      </span>
+    );
+
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pt-4 pb-6">
       <header className="grid grid-cols-[1fr_auto_1fr] items-center text-sm text-muted">
@@ -468,47 +480,22 @@ function RoundSession({
         </div>
       </header>
 
-      <button
-        type="button"
-        onClick={reveal}
-        disabled={revealed}
-        aria-label={revealed ? undefined : "Show answer"}
-        className="flex flex-1 flex-col items-center justify-center gap-4 py-8 text-center"
-      >
-        {current.type === "say" ? (
-          <p className="text-2xl font-semibold" data-testid="card-front">
-            {current.english}
-          </p>
-        ) : (
-          // No "you heard" hint on the front: it repeats Will's own mishearing (DESIGN §10 #59).
-          <span className="text-5xl" aria-hidden data-testid="card-front">
-            🔊
-          </span>
-        )}
-
-        {revealed ? (
-          <div className="flex w-full flex-col items-center gap-4" data-testid="card-back">
-            <Ruby pairs={current.pinyin} className="justify-center text-4xl" />
-            {current.type === "listen" && current.heardAs ? (
-              <p className="-mt-2 text-sm text-muted" data-testid="heard-as">
-                you first heard: <i>{current.heardAs}</i>
-              </p>
-            ) : null}
-            {current.type === "listen" ? (
-              <p className="text-xl font-semibold">{current.english}</p>
-            ) : null}
-            {current.breakdown ? <Breakdown view={current.breakdown} /> : null}
-            {current.note ? <p className="text-sm text-muted">{current.note}</p> : null}
-            {/* With a breakdown, the back shows all of a term's examples; without, as before. */}
-            {current.examples.slice(0, current.breakdown ? undefined : 1).map((ex) => (
-              <div key={ex.hanzi} className="w-full rounded-xl bg-card p-3 text-left">
-                <Ruby pairs={ex.pinyin} className="text-xl" />
-                {ex.english ? <p className="mt-1 text-sm text-muted">{ex.english}</p> : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </button>
+      {revealed ? (
+        // Revealed, the card is no longer a button: the back has its own controls (§6).
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 py-8 text-center">
+          {cardFront}
+          <CardBack key={current.cardId} card={current} />
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={reveal}
+          aria-label="Show answer"
+          className="flex flex-1 flex-col items-center justify-center gap-4 py-8 text-center"
+        >
+          {cardFront}
+        </button>
+      )}
 
       {error ? (
         <p role="alert" className="mb-2 text-center text-sm text-danger">
@@ -611,6 +598,96 @@ function RoundSession({
  * pinyin, sliced from the card's own, and a short gloss; then the term's meaning or the sentence's
  * note on how it's built.
  */
+/**
+ * The card back (DESIGN §5.5.4, §6): reading, meaning, usage chips (§10 #120), breakdown, note,
+ * then the examples: the first `shownExamples` with their labels, the rest under "+N more",
+ * closed by default so the card doesn't get long.
+ */
+function CardBack({ card }: { card: ReviewCardView }) {
+  const shown = config.usage.shownExamples;
+  const more = card.examples.slice(shown);
+  return (
+    <div className="flex w-full flex-col items-center gap-4" data-testid="card-back">
+      <Ruby pairs={card.pinyin} className="justify-center text-4xl" />
+      {card.type === "listen" && card.heardAs ? (
+        <p className="-mt-2 text-sm text-muted" data-testid="heard-as">
+          you first heard: <i>{card.heardAs}</i>
+        </p>
+      ) : null}
+      {card.type === "listen" ? <p className="text-xl font-semibold">{card.english}</p> : null}
+      {card.usage.length ? <UsageChips chips={card.usage} /> : null}
+      {card.breakdown ? <Breakdown view={card.breakdown} /> : null}
+      {card.note ? <p className="text-sm text-muted">{card.note}</p> : null}
+      {card.examples.slice(0, shown).map((ex) => (
+        <ExampleCard key={ex.hanzi} ex={ex} />
+      ))}
+      {more.length ? (
+        <details className="group w-full" data-testid="more-examples">
+          <summary className="flex h-11 cursor-pointer list-none items-center justify-center rounded-xl border border-border text-sm text-muted">
+            <span className="group-open:hidden">+{more.length} more</span>
+            <span className="hidden group-open:inline">Fewer examples</span>
+          </summary>
+          <div className="mt-3 flex flex-col gap-3">
+            {more.map((ex) => (
+              <ExampleCard key={ex.hanzi} ex={ex} />
+            ))}
+          </div>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function ExampleCard({ ex }: { ex: ReviewCardView["examples"][number] }) {
+  return (
+    <div className="w-full rounded-xl bg-card p-3 text-left" data-testid="example">
+      {ex.label ? (
+        <span className="mb-1 inline-block rounded-full bg-primary/15 px-2 py-0.5 text-xs font-medium text-primary">
+          {ex.label}
+        </span>
+      ) : null}
+      <Ruby pairs={ex.pinyin} className="text-xl" />
+      {ex.english ? <p className="mt-1 text-sm text-muted">{ex.english}</p> : null}
+    </div>
+  );
+}
+
+/** Usage chips (§10 #120): tapping one opens its rule note, the same on every card with it. */
+function UsageChips({ chips }: { chips: ReviewCardView["usage"] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const note = chips.find((c) => c.tag === open);
+  return (
+    <div className="flex w-full flex-col items-center gap-2" data-testid="usage">
+      <div className="flex flex-wrap justify-center gap-2">
+        {chips.map((c) => (
+          <button
+            key={c.tag}
+            type="button"
+            aria-expanded={open === c.tag}
+            onClick={() => setOpen(open === c.tag ? null : c.tag)}
+            className={`h-11 rounded-full border px-4 text-sm whitespace-nowrap ${
+              open === c.tag
+                ? "border-primary bg-primary/15 text-primary"
+                : "border-border bg-card text-foreground"
+            }`}
+          >
+            {c.chip} <span className="text-muted">ⓘ</span>
+          </button>
+        ))}
+      </div>
+      {note ? (
+        <div
+          className="w-full rounded-xl border border-border bg-card p-3 text-left text-sm"
+          role="note"
+        >
+          <p className="font-semibold">{note.title}</p>
+          <p className="mt-1">{note.note}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Breakdown({ view }: { view: NonNullable<ReviewCardView["breakdown"]> }) {
   const summary = view.meaning ?? view.note;
   return (

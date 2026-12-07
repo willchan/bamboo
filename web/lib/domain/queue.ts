@@ -1,6 +1,12 @@
 // The phrase queue (DESIGN §4.6–4.7): score and order, validation of extracted items, dedupe into
 // existing phrases (asked again, revival). Pure: lib/repo applies the results.
-import type { PhraseExample, PhraseKind, PhraseStatus, TurnKind } from "@bamboo/db";
+import type {
+  PhraseExample,
+  PhraseKind,
+  PhraseStatus,
+  PhraseUsageJson,
+  TurnKind,
+} from "@bamboo/db";
 import {
   cleanHanzi,
   hanziKey,
@@ -15,6 +21,7 @@ import { config, type ExtractionConfig, type RankConfig } from "../config";
 import { checkBreakdown } from "./breakdown";
 import { exampleNeedsPinyin, settleExample } from "./pinyin";
 import { bundledFrequencies, commonness, type WordFrequencies } from "./frequency";
+import { checkUsage, cleanLabel, containsTerm, parseSplit } from "./usage";
 
 export interface ScoreInput {
   kind: PhraseKind;
@@ -246,6 +253,11 @@ export interface ValidItem {
   tags: string[];
   /** The card back's breakdown, if it passed `checkBreakdown` (DESIGN §5.5.4). */
   breakdown: PhraseBreakdown | null;
+  /**
+   * Terms only, since extract_turn.v9: the usage tags its examples show (`checkUsage`, §4.6
+   * step 3b, §10 #120); null when none. Optional so older callers and fixtures needn't carry it.
+   */
+  usage?: PhraseUsageJson | null;
   /** `heard_as_dropped`, `example_dropped`, `breakdown_dropped`. */
   flags: string[];
 }
@@ -269,6 +281,10 @@ export interface Validation {
   sentencePromoted: number;
   /** Breakdowns that didn't match their item's hanzi, or had Chinese in a gloss or note. */
   breakdownsDropped: number;
+  /** Usage tags off the list, on a sentence, or not shown by any kept example (§10 #120). */
+  usageDropped: number;
+  /** Example labels off the fixed list (`EXAMPLE_LABELS`). */
+  labelsDropped: number;
 }
 
 const KNOWN_TAGS: ReadonlySet<string> = new Set(PHRASE_TAGS);
@@ -323,6 +339,8 @@ export function validateExtraction(
     tagsDropped: 0,
     sentencePromoted: 0,
     breakdownsDropped: 0,
+    usageDropped: 0,
+    labelsDropped: 0,
   };
   const seen = new Set<string>();
   let terms = 0;
@@ -362,6 +380,9 @@ export function validateExtraction(
     let examples: ValidItem["examples"] = [];
     const exampleReadings: Record<string, string[]> = {};
     const rawExamples = raw.examples?.length ? raw.examples : raw.example ? [raw.example] : [];
+    // A separable term's examples may split it (下大雨 for 下雨, §10 #120).
+    const split =
+      raw.kind === "term" && raw.usage?.includes("separable") ? parseSplit(k, raw.split) : null;
     if (raw.kind === "term") {
       for (const ex of rawExamples) {
         const exHanzi = cleanHanzi(ex.hanzi);
@@ -371,14 +392,16 @@ export function validateExtraction(
           occursVerbatim(exHanzi, "sentence", key) ||
           (opts.writtenExamples === true &&
             Array.from(exKey).length <= config.phrase.writtenExampleMaxChars);
-        if (sourced && exKey.includes(k) && isLearnableExample(exHanzi)) {
+        if (sourced && containsTerm(exKey, k, split) && isLearnableExample(exHanzi)) {
           const settled = settleExample(
             { hanzi: exHanzi, english: ex.english?.trim() || null },
             ex.pinyin,
           );
           if (settled.pinyin_sources && exampleNeedsPinyin(settled) && ex.pinyin)
             exampleReadings[exHanzi] = [...ex.pinyin];
-          examples.push(settled);
+          const label = cleanLabel(ex.label);
+          if (ex.label && !label) out.labelsDropped += 1;
+          examples.push(label ? { ...settled, label } : settled);
         } else {
           if (!flags.includes("example_dropped")) flags.push("example_dropped");
           out.examplesDropped += 1;
@@ -397,6 +420,16 @@ export function validateExtraction(
 
     const tags = cleanTags(raw.tags);
     out.tagsDropped += tags.dropped;
+    const usage =
+      raw.kind === "term"
+        ? checkUsage(
+            k,
+            raw.usage,
+            split,
+            examples.map((e) => hanziKey(e.hanzi)),
+          )
+        : { usage: null, dropped: raw.usage?.length ?? 0 };
+    out.usageDropped += usage.dropped;
     out.items.push({
       kind: raw.kind,
       hanzi,
@@ -410,6 +443,7 @@ export function validateExtraction(
       pinyin: raw.pinyin?.length ? [...raw.pinyin] : null,
       tags: tags.tags,
       breakdown: bd.breakdown,
+      usage: usage.usage,
       flags,
     });
   }
@@ -522,6 +556,28 @@ export interface ExistingPhrase {
   flags: string[];
   /** Optional so older callers and fixtures needn't carry it; absent means none yet. */
   breakdown?: PhraseBreakdown | null;
+  /** Its usage tags (§10 #120); optional like `breakdown`. */
+  usage?: PhraseUsageJson | null;
+}
+
+/**
+ * A term's usage after its examples changed (a merge or re-run, §10 #120): the tags of `sources`,
+ * re-checked against the examples it now has, so a tag whose example was cut doesn't stay.
+ */
+export function recheckedUsage(
+  termKey: string,
+  sources: readonly (PhraseUsageJson | null | undefined)[],
+  examples: readonly Pick<PhraseExample, "hanzi">[],
+): PhraseUsageJson | null {
+  const tags = sources.flatMap((u) => u?.tags ?? []);
+  if (!tags.length) return null;
+  const split = sources.find((u) => u?.split != null)?.split ?? null;
+  return checkUsage(
+    termKey,
+    tags,
+    split,
+    examples.map((e) => hanziKey(e.hanzi)),
+  ).usage;
 }
 
 /** A merge fills in a breakdown only when the phrase has none: the first good one stays. */
@@ -549,6 +605,8 @@ export interface MergePlan {
     baseScore: number;
     flags: string[];
     breakdown?: PhraseBreakdown;
+    /** Terms only: the merged usage, re-checked against the merged examples (§10 #120). */
+    usage?: PhraseUsageJson | null;
     droppedAt?: null;
     updatedAt: number;
   };
@@ -562,7 +620,8 @@ export interface MergePlan {
  */
 export function planMerge(
   p: ExistingPhrase,
-  item: Pick<ValidItem, "heardAs" | "examples" | "flags"> & Partial<Pick<ValidItem, "breakdown">>,
+  item: Pick<ValidItem, "heardAs" | "examples" | "flags"> &
+    Partial<Pick<ValidItem, "breakdown" | "usage">>,
   ctx: { importId: string; turnId: string; now: number },
   rank: RankConfig = config.rank,
 ): MergePlan {
@@ -606,6 +665,9 @@ export function planMerge(
       ),
       flags,
       ...filledBreakdown(p, { breakdown: item.breakdown ?? null }),
+      ...(p.kind === "term"
+        ? { usage: recheckedUsage(p.hanziKey, [p.usage, item.usage], examples) }
+        : {}),
       ...(revived ? { droppedAt: null } : {}),
       updatedAt: ctx.now,
     },
@@ -637,6 +699,8 @@ export interface ReextractPatch {
   baseScore: number;
   flags: string[];
   breakdown: PhraseBreakdown | null;
+  /** A re-run with examples brings its usage; without, the stored one stays (§10 #120). */
+  usage: PhraseUsageJson | null;
   /** Picked again: no longer reported. */
   unpickedAt: null;
   updatedAt: number;
@@ -756,6 +820,10 @@ export function planReextract(
         ),
         flags,
         breakdown,
+        usage:
+          p.kind === "term"
+            ? recheckedUsage(p.hanziKey, [item.examples.length ? item.usage : p.usage], examples)
+            : (p.usage ?? null),
         unpickedAt: null,
         updatedAt: now,
       },

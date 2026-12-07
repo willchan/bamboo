@@ -1,10 +1,11 @@
 // One `extract_turn` attempt (DESIGN §5.3, §5.5.2) on any chat model (Gemini, or the Ollama
-// fallback): the newest prompt (v8), the reply constrained to `ModelExtractTurnResultV8` (v4's
-// shape plus each example's pinyin, §10 #107), one repair turn on invalid output. The model's
-// shape is then turned into the API's `ExtractTurnResult`.
+// fallback): the newest prompt (v9), the reply constrained to `ModelExtractTurnResultV9` (v4's
+// shape plus each example's pinyin, §10 #107, and a term's usage tags, split point and example
+// labels, §10 #120), one repair turn on invalid output. The model's shape is then turned into
+// the API's `ExtractTurnResult`.
 import {
   ExtractTurnResult,
-  ModelExtractTurnResultV8,
+  ModelExtractTurnResultV9,
   trimArrays,
   trimToCaps,
   trimmedTotal,
@@ -19,20 +20,21 @@ import { repairMessage, userMessage, type Prompt } from "./prompt";
  * The strict JSON schema: Ollama's `format` as is; Gemini's `responseJsonSchema` without the
  * limits it can't serve (`geminiSchema`, H7).
  */
-export const RESULT_SCHEMA = z.toJSONSchema(ModelExtractTurnResultV8) as Record<string, unknown>;
+export const RESULT_SCHEMA = z.toJSONSchema(ModelExtractTurnResultV9) as Record<string, unknown>;
 
 export interface ChatModel {
   chat(messages: ChatMessage[], schema: Record<string, unknown>): Promise<string>;
 }
 
 /**
- * The model's v8 reply as the API's contract: examples (with `example` = the first, for the
- * engine's older path), the breakdown's `summary` as a term's `meaning` or a sentence's `note`,
- * and Gemini's pinyin for the item and each example, unless `keepPinyin` is off (the Ollama
- * fallback carries none, §5.5.2).
+ * The model's v9 reply as the API's contract: examples (with `example` = the first, for the
+ * engine's older path) and their labels, the breakdown's `summary` as a term's `meaning` or a
+ * sentence's `note`, a term's usage tags and split point (the engine checks them, §10 #120), and
+ * Gemini's pinyin for the item and each example, unless `keepPinyin` is off (the Ollama fallback
+ * carries none, §5.5.2).
  */
-export function fromModelV8(
-  r: ModelExtractTurnResultV8,
+export function fromModelV9(
+  r: ModelExtractTurnResultV9,
   opts: { keepPinyin: boolean },
 ): ExtractTurnResult {
   return {
@@ -42,7 +44,9 @@ export function fromModelV8(
         hanzi: e.hanzi,
         english: e.english,
         pinyin: opts.keepPinyin && e.pinyin.length ? e.pinyin : null,
+        ...(e.label ? { label: e.label } : {}),
       }));
+      const term = i.kind === "term";
       return {
         kind: i.kind,
         hanzi: i.hanzi,
@@ -59,6 +63,8 @@ export function fromModelV8(
             : { parts: i.breakdown.parts, note: i.breakdown.summary }
           : null,
         pinyin: opts.keepPinyin && i.pinyin.length ? i.pinyin : null,
+        ...(term && i.usage?.length ? { usage: i.usage } : {}),
+        ...(term && i.split ? { split: i.split } : {}),
       };
     }),
   };
@@ -94,7 +100,7 @@ export function parseReply<S extends z.ZodType>(
 
 /**
  * The model's reply cut to the caps Gemini's schema can't enforce (`trimToCaps`, H7), checked
- * against the strict v8 schema, then as the API's contract. `trimmed` counts what was cut.
+ * against the strict v9 schema, then as the API's contract. `trimmed` counts what was cut.
  */
 export function checkReply(
   content: string,
@@ -107,9 +113,9 @@ export function checkReply(
     return { ok: false, errors: `- not valid JSON (${(e as Error).message})` };
   }
   const t = trimToCaps(json);
-  const r = ModelExtractTurnResultV8.safeParse(t.value);
+  const r = ModelExtractTurnResultV9.safeParse(t.value);
   if (!r.success) return { ok: false, errors: issueLines(r.error) };
-  const out = ExtractTurnResult.safeParse(fromModelV8(r.data, opts));
+  const out = ExtractTurnResult.safeParse(fromModelV9(r.data, opts));
   return out.success
     ? { ok: true, result: out.data, trimmed: trimmedTotal(t.trimmed) }
     : { ok: false, errors: issueLines(out.error) };

@@ -121,6 +121,13 @@ words; characters still help. He already talks to his household's **OpenClaw** a
     reading of the sentence, kept only where it's a valid dictionary reading (or its neutral
     tone, as in 厉害 lì hai), with disputes
     settled by a second look; the phrase's own characters in it always read as on the card.
+  - **How the word changes** (2026-12): a term's back shows how it's used and changed, not just
+    the fixed word. A word that splits, takes 得/不 for can/can't, works as an adjective, needs
+    跟/给 before the person, or softens with 一下 gets a small chip (离合词 · 下…雨) that opens a
+    short rule note, the same on every card with that chip; its examples (up to four) show the
+    changes that matter (下雨了, 下大雨), each labeled (past, stronger, question, …). The first two
+    show; the rest sit under "+N more", closed, so the card stays short. Most nouns get no chip
+    and one or two examples.
   - **Listen**: the front only plays audio; he recalls the meaning; the back shows everything
     including the example, and, if he typed what he heard when he asked, a small "you first heard:
     *podafen*" under the answer, so he sees his guess next to the real thing. (On the front it
