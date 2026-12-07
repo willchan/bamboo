@@ -1726,7 +1726,8 @@ full-screen.
 - **Up next** (`/queue`): the queue, freshest first (§4.6); each row shows hanzi, English, "heard: …",
   "asked ×N"; **Move to top** / **Remove**.
 - **Phrases** (`/phrases`, `/phrases/new`, `/phrases/[id]`): search (hanzi, pinyin, English,
-  heard-as) and filter by kind, tag or status, or *unpicked* (H6: current phrases a re-run no
+  heard-as; pinyin ignores tones, spaces and ü/v, so `cheng4`, `chèng` and `nihao` all match,
+  `web/lib/domain/search.ts`) and filter by kind, tag or status, or *unpicked* (H6: current phrases a re-run no
   longer picks, `?unpicked=1`, with an explanation and **Retire all N**, which drops the listed
   ones and keeps their history, §4.6.1); add, edit (examples for terms, pinyin overrides,
   card types); drop, and restore a dropped phrase. The editor offers term and sentence (a retired
