@@ -32,6 +32,20 @@ export interface PhraseExample {
   pinyin?: PinyinPairs | null;
   /** Like `phrase.pinyin_sources`: the disputed syllables and who won (`[]`: none). */
   pinyin_sources?: PinyinSourceJson[] | null;
+  /**
+   * Since extract_turn.v9 (DESIGN §10 #120): what the example shows, one of `EXAMPLE_LABELS` in
+   * @bamboo/shared (`past`, `not`, `split`, …). Absent on older and hand-typed examples.
+   */
+  label?: string | null;
+}
+
+/**
+ * A term's usage (extract_turn.v9, DESIGN §4.6 step 3b, §10 #120): its `USAGE_TAGS` that an
+ * example shows, and for `separable` the split point (key characters before it: 1 for 下|雨).
+ */
+export interface PhraseUsageJson {
+  tags: string[];
+  split: number | null;
 }
 
 /**
@@ -80,6 +94,8 @@ export const phrase = sqliteTable(
     note: text("note"),
     /** Card-back breakdown (H3); null when there is none or it failed the exact-match rule. */
     breakdown: text("breakdown", { mode: "json" }).$type<PhraseBreakdownJson>(),
+    /** U1: how the term changes in use (§10 #120); null for sentences and untagged terms. */
+    usage: text("usage", { mode: "json" }).$type<PhraseUsageJson>(),
     tags: text("tags", { mode: "json" })
       .$type<string[]>()
       .notNull()

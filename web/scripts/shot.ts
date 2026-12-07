@@ -80,12 +80,23 @@ const files: string[] = [];
  * card; `/review/back` does the same, then taps Show and shoots the answer (pinyin, buttons);
  * `/review/help` also opens the ⓘ How to grade sheet.
  * `/review/back/<hanzi>` grades cards Good until one whose answer shows that hanzi (the round's
- * order varies), on the server's database: use it on the throwaway seeded one. The next scheme
+ * order varies), on the server's database: use it on the throwaway seeded one.
+ * `/review/more/<hanzi>` is the same with the term's "+N more" examples and first usage chip
+ * opened (§10 #120). The next scheme
  * reopens the same round, which resumes at that card, so both schemes show the same one. Shoot one
  * `/review/…` path per run: a round left open changes what the next one starts.
  */
 const roundUrls = new Map<string, string>();
-const REVIEW_BACK_FIND = /^\/review\/back\/(.+)$/u;
+const REVIEW_BACK_FIND = /^\/review\/(?:back|more)\/(.+)$/u;
+
+/** `/review/more/…`: open the folded examples and the first usage chip's note. */
+async function openMore(page: Page, p: string) {
+  if (!p.startsWith("/review/more/")) return;
+  const more = page.getByTestId("more-examples");
+  if (await more.count()) await more.locator("summary").click();
+  const chip = page.getByTestId("usage").getByRole("button").first();
+  if (await chip.count()) await chip.click();
+}
 
 async function showAnswer(page: Page, timeout: number) {
   // Past the reveal guard (config.review.revealGuardMs) a tap shows the answer.
@@ -111,6 +122,7 @@ async function open(page: Page, p: string) {
     await page.goto(resume, { waitUntil: "load", timeout });
     await page.getByTestId("card-front").waitFor({ timeout });
     await showAnswer(page, timeout);
+    await openMore(page, p);
     return openHelp(page, p);
   }
   await page.goto(new URL("/", baseUrl).href, { waitUntil: "load", timeout });
@@ -138,6 +150,7 @@ async function open(page: Page, p: string) {
   await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
   await page.waitForTimeout(1500);
   roundUrls.set(p, page.url());
+  await openMore(page, p);
 }
 
 try {

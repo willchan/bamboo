@@ -51,6 +51,8 @@ export interface NewPhraseFields {
   flags?: string[];
   pinyinOverride?: Phrase["pinyinOverride"];
   breakdown?: Phrase["breakdown"];
+  /** extract_turn.v9: the term's checked usage tags (§10 #120). */
+  usage?: Phrase["usage"];
   /** The merged reading (§5.5.3b); computed from the hanzi when absent. */
   pinyin?: Phrase["pinyin"];
   pinyinSources?: Phrase["pinyinSources"];
@@ -82,6 +84,7 @@ export function phraseRows(f: NewPhraseFields, cardTypes: readonly CardType[], n
     examples,
     note: f.note ?? null,
     breakdown: f.breakdown ?? null,
+    usage: f.kind === "term" ? (f.usage ?? null) : null,
     tags,
     pinyin: f.pinyin ?? computePinyin(f.hanzi),
     pinyinSources: f.pinyinSources ?? null,

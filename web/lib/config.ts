@@ -216,7 +216,8 @@ export const config = {
   },
 
   phrase: {
-    maxExamples: 3,
+    /** 4 since extract_turn.v9: a tagged term shows each way it changes (§10 #120). */
+    maxExamples: 4,
     /** Flag `long` above this many key characters. */
     longChars: 20,
     /**
@@ -241,6 +242,25 @@ export const config = {
     writtenExamplesModelPrefix: "gemini",
     /** ... and only up to this many key characters: a short, everyday sentence. */
     writtenExampleMaxChars: 18,
+  },
+
+  /**
+   * A term's usage tags (extract_turn.v9, §4.6 step 3b, §10 #120): a tag is kept only when one of
+   * the term's examples shows it, by these markers.
+   */
+  usage: {
+    /** A separable term split apart has 1 to this many characters between its halves (下大雨). */
+    maxSplitGap: 4,
+    /** `complement`: one of these inside the term (吃不完, 吃得完). */
+    complementMarkers: ["得", "不"],
+    /** `adjective`: an example with one of these (比 to compare, 得 to intensify). */
+    adjectiveMarkers: ["比", "得"],
+    /** `needs-preposition`: one of these before the term (跟他结婚). */
+    prepositions: ["跟", "给", "向", "对"],
+    /** `soften`: one of these after the term starts (等一下), or the verb doubled (看看). */
+    softeners: ["一下"],
+    /** Examples shown on the card back before the rest fold under "+N more" (§6). */
+    shownExamples: 2,
   },
 
   /** The review screen (DESIGN §6 *Review*). */

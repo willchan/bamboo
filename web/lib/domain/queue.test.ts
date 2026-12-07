@@ -7,7 +7,9 @@ import {
   frequencyPoints,
   isLong,
   orderQueue,
+  planMerge,
   planReextract,
+  recheckedUsage,
   rescored,
   type ReextractPhrase,
   type ScoreInput,
@@ -249,6 +251,24 @@ describe("planReextract", () => {
       NOW,
     );
 
+  it("§10 #120: a re-run with examples brings its usage; without, the stored one stays", () => {
+    const stored = { tags: ["separable"], split: 1 };
+    const p = phrase({
+      hanzi: "下雨",
+      hanziKey: "下雨",
+      examples: [{ hanzi: "今天下大雨", english: null, turn_id: "t1" }],
+      usage: stored,
+    });
+    const it0 = { hanzi: "下雨", hanziKey: "下雨" };
+    const none = plan([item({ ...it0, examples: [], usage: null })], [p]);
+    expect(none.merges[0]!.patch.usage).toEqual(stored);
+    const plain = plan(
+      [item({ ...it0, examples: [{ hanzi: "外面下雨了", english: null }], usage: null })],
+      [p],
+    );
+    expect(plain.merges[0]!.patch.usage).toBeNull();
+  });
+
   it("creates items with no phrase yet", () => {
     const out = plan([item({})], []);
     expect(out).toEqual({ create: [item({})], merges: [], dropped: [], reported: [] });
@@ -373,5 +393,50 @@ describe("planReextract", () => {
       [s],
     ).merges[0]!;
     expect(m.gemini).toEqual(["jiā", "shuǐ", "ma"]);
+  });
+});
+
+describe("usage after a merge or re-run (§10 #120)", () => {
+  const split = (hanzi: string) => ({ hanzi, english: null, turn_id: null });
+  const base = {
+    status: "queued" as const,
+    kind: "term" as const,
+    hanziKey: "下雨",
+    introducedAt: null,
+    askedCount: 1,
+    lastAskedImportId: "i1",
+    heardAs: null,
+    usefulness: 3,
+    turnKind: "say" as const,
+    tags: [],
+    flags: [],
+  };
+
+  it("recheckedUsage keeps only tags the examples still show", () => {
+    const u = { tags: ["separable"], split: 1 };
+    expect(recheckedUsage("下雨", [u], [split("今天下大雨")])).toEqual(u);
+    expect(recheckedUsage("下雨", [u], [split("外面下雨了")])).toBeNull();
+    expect(recheckedUsage("下雨", [null, u], [split("今天下大雨")])).toEqual(u);
+    expect(recheckedUsage("下雨", [null], [split("今天下大雨")])).toBeNull();
+  });
+
+  it("planMerge: a later import's tag joins the stored one, checked on the merged examples", () => {
+    const p = {
+      ...base,
+      examples: [split("外面下雨了")],
+      usage: null,
+    };
+    const plan = planMerge(
+      p,
+      {
+        heardAs: null,
+        flags: [],
+        examples: [{ hanzi: "今天下大雨", english: null }],
+        usage: { tags: ["separable"], split: 1 },
+      },
+      { importId: "i2", turnId: "t2", now: 1 },
+    );
+    expect(plan.patch.usage).toEqual({ tags: ["separable"], split: 1 });
+    expect(plan.patch.examples).toHaveLength(2);
   });
 });

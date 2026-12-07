@@ -27,6 +27,7 @@ import { checkBreakdown } from "../lib/domain/breakdown";
 import { reviewCard, type FsrsColumns, type Grade } from "../lib/domain/fsrs";
 import { initialCardTypes } from "../lib/domain/phrase";
 import { mergedPinyin, settleExample } from "../lib/domain/pinyin";
+import { checkUsage, parseSplit } from "../lib/domain/usage";
 import { eventRow, newId } from "../lib/repo/db";
 import { findByKey, phraseRows } from "../lib/repo/phrases";
 
@@ -43,6 +44,8 @@ export interface Seed {
   examples?: {
     hanzi: string;
     english: string;
+    /** extract_turn.v9's label (§10 #120). */
+    label?: string;
     merge?: { gemini: string[]; referee: Record<number, string> };
   }[];
   /** A synthetic card-back breakdown (DESIGN §5.5.4); must match the hanzi (`checkBreakdown`). */
@@ -66,6 +69,8 @@ export interface Seed {
   unpicked?: boolean;
   /** Gemini's reading and the referee's answers (§5.5.3b), merged into the stored pinyin. */
   merge?: { gemini: string[]; referee: Record<number, string> };
+  /** extract_turn.v9's usage tags and split (`下|雨`), kept only if an example shows them. */
+  usage?: { tags: string[]; split?: string };
 }
 
 export const SEEDS: Seed[] = [
@@ -330,6 +335,30 @@ export const SEEDS: Seed[] = [
     activeDaysAgo: 5,
     notDue: true,
   },
+  {
+    // A tagged term (§10 #120): it splits, so its card shows a chip and four labeled examples.
+    kind: "term",
+    hanzi: "下雨",
+    english: "to rain",
+    usage: { tags: ["separable"], split: "下|雨" },
+    examples: [
+      { hanzi: "外面下雨了。", english: "It's started raining outside.", label: "past" },
+      { hanzi: "今天下大雨。", english: "It's raining hard today.", label: "stronger" },
+      { hanzi: "昨天下了一场雨。", english: "It rained yesterday.", label: "split" },
+      { hanzi: "明天会下雨吗？", english: "Will it rain tomorrow?", label: "question" },
+    ],
+    breakdown: {
+      parts: [
+        { hanzi: "下", gloss: "fall, come down" },
+        { hanzi: "雨", gloss: "rain" },
+      ],
+      meaning: "said of the weather: rain is coming down",
+    },
+    tags: ["time"],
+    turnKind: "say",
+    usefulness: 4,
+    activeDaysAgo: 5,
+  },
 ];
 
 const MIN = 60_000;
@@ -416,6 +445,14 @@ async function seedPhrases(db: Db, now: number): Promise<number> {
           return settleExample(ex, merge.gemini, referee, { final: true });
         }),
         breakdown: s.breakdown ? checkBreakdown(s.kind, s.hanzi, s.breakdown).breakdown : null,
+        usage: s.usage
+          ? checkUsage(
+              hanziKey(s.hanzi),
+              s.usage.tags,
+              parseSplit(hanziKey(s.hanzi), s.usage.split),
+              (s.examples ?? []).map((e) => hanziKey(e.hanzi)),
+            ).usage
+          : null,
         ...(s.merge ? mergedFields(s.hanzi, s.merge) : {}),
         tags: s.tags,
         usefulness: s.usefulness,

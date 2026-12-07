@@ -52,9 +52,15 @@ describe("PhraseInput", () => {
     expect(messages).toContain("Keep at least one card type.");
   });
 
-  it("caps examples at 3", () => {
+  it("caps examples at config.phrase.maxExamples", () => {
     const ex = { hanzi: "泡打粉好", english: null };
-    expect(PhraseInput.safeParse({ ...ok, examples: [ex, ex, ex, ex] }).success).toBe(false);
+    const n = (k: number) => Array.from({ length: k }, () => ex);
+    expect(PhraseInput.safeParse({ ...ok, examples: n(config.phrase.maxExamples) }).success).toBe(
+      true,
+    );
+    expect(
+      PhraseInput.safeParse({ ...ok, examples: n(config.phrase.maxExamples + 1) }).success,
+    ).toBe(false);
   });
 });
 

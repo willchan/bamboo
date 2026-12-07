@@ -13,6 +13,8 @@ export const DROP_FIELDS = [
   "heard_as_dropped",
   "tags_dropped",
   "breakdowns_dropped",
+  "usage_dropped",
+  "labels_dropped",
 ] as const;
 
 export interface RerunSums {

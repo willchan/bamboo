@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PHRASE_TAGS, sharedConfig } from "@bamboo/shared";
+import { EXAMPLE_LABELS, PHRASE_TAGS, USAGE_TAGS, sharedConfig } from "@bamboo/shared";
 import { describe, expect, it } from "vitest";
 import { fill, loadPrompt, parsePrompt, repairMessage, replyForModel, userMessage } from "./prompt";
 import { fixtureTurns } from "./test-fakes";
@@ -10,9 +10,9 @@ const FILE = (n: string) =>
   `<!-- note ${n} -->\n<!-- system -->\nS${n}\n<!-- user -->\nU {{user_text}}\n<!-- repair -->\nR {{errors}}\n`;
 
 describe("prompt files", () => {
-  it("the shipped prompt loads as extract_turn.v8 with all three parts", () => {
+  it("the shipped prompt loads as extract_turn.v9 with all three parts", () => {
     const p = loadPrompt();
-    expect(p.version).toBe("extract_turn.v8");
+    expect(p.version).toBe("extract_turn.v9");
     expect(p.system).toContain("turn_kind");
     expect(p.user).toContain("{{user_text}}");
     expect(p.user).toContain("{{reply_text}}");
@@ -34,8 +34,9 @@ describe("prompt files", () => {
     // v7: examples are written, short, and as many as the kind of word needs (§10 #103); every
     // example has English; items are still copied exactly.
     expect(v4).toMatch(/\*\*Write them yourself\*\*/u);
-    expect(v4).toMatch(/a concrete noun[^:]*: \*\*one\*\*/u);
-    expect(v4).toMatch(/up to \*\*three\*\*, each a different pattern/u);
+    // v9: one or two for an untagged word, up to four for a tagged one (§10 #120).
+    expect(v4).toMatch(/\*\*one or two\*\* for a word with no `usage` tag/u);
+    expect(v4).toMatch(/for a tagged word, \*\*up to four\*\*/u);
     expect(v4).toMatch(/Never two that reword each other/u);
     expect(v4).toMatch(/short English translation as `english`/u);
     expect(v4).toMatch(/Never write an item that is not in the turn/u);
@@ -49,6 +50,15 @@ describe("prompt files", () => {
       expect(p.user).toContain("{{hanzi}}");
     }
     expect(loadPrompt("pinyin_referee").user).toContain("{{disputes}}");
+  });
+
+  it("v9 lists exactly the contract's usage tags and example labels (§10 #120)", () => {
+    const sys = loadPrompt().system;
+    for (const t of USAGE_TAGS) expect(sys).toContain(`- \`${t}\`:`);
+    const line = /thing it shows, from: ([^.]+)\./u.exec(sys);
+    expect(line?.[1]?.split(/,\s*/u)).toEqual([...EXAMPLE_LABELS]);
+    // The motivating problem is stated in the prompt.
+    expect(sys).toContain("下雨了 (not 下了雨)");
   });
 
   it("lists exactly the engine's tags", () => {

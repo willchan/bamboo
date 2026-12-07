@@ -15,6 +15,8 @@ export interface SpeechExample {
   hanzi: string;
   english: string | null;
   pinyin: PinyinPairs;
+  /** extract_turn.v9: what it shows (`EXAMPLE_LABELS`), null when unlabeled (§10 #120). */
+  label: string | null;
 }
 
 /**
@@ -31,6 +33,7 @@ export function phraseSpeech(p: Pick<Phrase, "hanzi" | "pinyin" | "pinyinOverrid
   ).map((e) => ({
     hanzi: e.hanzi,
     english: e.english,
+    label: e.label ?? null,
     // Its stored, merged reading when it has one (§10 #107), with the phrase's settled reading on top.
     pinyin: examplePinyin(e, p.hanzi, pinyin),
   }));
