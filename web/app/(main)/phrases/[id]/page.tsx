@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { dropPhraseAction, restorePhraseAction } from "@/app/actions";
+import { PhraseAudio } from "@/components/phrase-audio";
 import { PhraseForm } from "@/components/phrase-form";
 import { Ruby } from "@/components/ruby";
 import { requireUser } from "@/lib/auth/current";
 import { roundReturnPath } from "@/lib/phrase-form";
-import { displayPinyin } from "@/lib/domain/pinyin";
 import { getDb } from "@/lib/repo/db";
 import { getPhrase } from "@/lib/repo/phrases";
+import { clipUrls, neuralEnabled, phraseSpeech } from "@/lib/repo/tts";
 import { timed } from "@/lib/timing";
 
 export const metadata: Metadata = { title: "Edit phrase" };
@@ -33,6 +34,9 @@ export default async function EditPhrasePage({ params, searchParams }: PageProps
 
     const enabled = p.cards.filter((c) => c.suspendedAt === null).map((c) => c.type);
     const gone = p.status === "dropped" || p.status === "expired";
+    // The same displayed pinyin and clips as the card back, so it sounds like review (§6.1).
+    const speech = phraseSpeech(p);
+    const clips = clipUrls(p.id, speech, neuralEnabled());
 
     return (
       <main className="flex flex-col gap-4">
@@ -69,11 +73,16 @@ export default async function EditPhrasePage({ params, searchParams }: PageProps
         ) : null}
 
         <div className="rounded-2xl bg-card p-4 text-center">
-          <Ruby
-            pairs={displayPinyin(p.pinyin, p.pinyinOverride)}
-            className="justify-center text-3xl"
-          />
+          <Ruby pairs={speech.pinyin} className="justify-center text-3xl" />
           <p className="mt-2 text-muted">{p.english}</p>
+          <PhraseAudio
+            hanzi={p.hanzi}
+            clip={clips.phrase}
+            examples={speech.examples.map((e, i) => ({
+              hanzi: e.hanzi,
+              clip: clips.examples[i] ?? null,
+            }))}
+          />
         </div>
 
         {gone ? (

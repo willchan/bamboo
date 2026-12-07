@@ -73,3 +73,21 @@ test("a failed clip falls back to the device voice", async ({ page }) => {
   await expect.poll(() => spoken(page)).toEqual(["戴帽子。"]);
   await finish(page);
 });
+
+test("the Edit phrase page plays the phrase's clip", async ({ page }) => {
+  await record(page);
+  await page.goto("/phrases/new");
+  await page.getByRole("radio", { name: "sentence" }).check({ force: true });
+  await page.getByLabel("Chinese", { exact: true }).fill("洗手。");
+  await page.getByLabel("English intent", { exact: true }).fill("Wash your hands.");
+  await page.getByRole("button", { name: "Add phrase" }).click();
+  await expect(page.getByTestId("saved")).toBeVisible();
+  // Saving lands on the phrase's Edit page.
+  const clip = page.waitForResponse((r) => r.url().includes("/api/tts/"));
+  await page.getByRole("button", { name: "Listen", exact: true }).click();
+  expect((await clip).status()).toBe(200);
+  await expect.poll(() => played(page)).toEqual([expect.stringMatching(/\/phrase$/u)]);
+  await page.getByRole("button", { name: "Slow", exact: true }).click();
+  await expect.poll(async () => (await played(page)).length).toBe(2);
+  expect(await spoken(page)).toEqual([]);
+});

@@ -137,6 +137,8 @@ words; characters still help. He already talks to his household's **OpenClaw** a
 - He can add or edit a phrase by hand. Hand-added phrases go to the front of the queue. Pinyin
   recomputes on save (the dictionary reading at once; from H4 a quick check by Gemini on the Mac
   settles polyphones shortly after), and he can override any syllable (得/行/长).
+- The phrase's page plays its audio (normal and slow) and each example's, so he can hear it
+  outside a review.
 
 ### 5.2 Daily review (the core loop)
 
