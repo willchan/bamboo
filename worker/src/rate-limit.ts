@@ -73,6 +73,15 @@ export class RateLimiter {
     this.dayCount += 1;
   }
 
+  /**
+   * A request Google answered with a 5xx did no work: take it off the day's count (it stays in
+   * the minute's window). Google's own 429 stays the backstop if it counted after all (§10 #124).
+   */
+  forgetDaily(): void {
+    this.roll();
+    if (this.dayCount > 0) this.dayCount -= 1;
+  }
+
   /** Google said the daily quota is used up: no requests until the reset. */
   exhaust(): number {
     this.roll();

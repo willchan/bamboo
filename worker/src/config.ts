@@ -250,11 +250,26 @@ export function selectGeminiKey(
   return { choice, key, limits: limits[choice] };
 }
 
+/**
+ * The paid key beside a free run's (DESIGN §5.5.7, §10 #124): pinyin jobs run on it, and
+ * extraction once the free key's daily quota is used up. Null in a paid run (one key does all),
+ * without a free key (Ollama only), or when the paid key isn't set (the free key does all).
+ */
+export function secondGeminiKey(
+  keys: GeminiKeys,
+  sel: GeminiSelection | null,
+  limits: WorkerConfig["gemini"],
+): GeminiSelection | null {
+  if (sel?.choice !== "free" || !keys.paid) return null;
+  return { choice: "paid", key: keys.paid, limits: limits.paid };
+}
+
 /** Startup log lines about the keys: variables and where they came from, never a value. */
 export function geminiKeyLog(
   keys: GeminiKeys,
   sel: GeminiSelection | null,
   path: string,
+  second: GeminiSelection | null = null,
 ): string[] {
   const where = (k: FoundKey) =>
     k.source === "file" ? `${k.variable} in ${path}` : `environment variable ${k.variable}`;
@@ -274,5 +289,12 @@ export function geminiKeyLog(
       ? `gemini: using the ${sel.choice} key (${sel.key.variable}), ${sel.limits.requestsPerMinute}/min, ${sel.limits.requestsPerDay}/day`
       : "gemini off: BAMBOO_GEMINI_API_KEY_FREE is not set; extracting on ollama only",
   );
+  if (second) {
+    lines.push(
+      `gemini: pinyin jobs, and extraction once the free quota is used up, on the paid key (${second.key.variable}), ${second.limits.requestsPerMinute}/min, ${second.limits.requestsPerDay}/day`,
+    );
+  } else if (sel?.choice === "free") {
+    lines.push("gemini: paid key not set; pinyin jobs on the free key too");
+  }
   return lines;
 }

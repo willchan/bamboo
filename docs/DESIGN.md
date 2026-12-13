@@ -1313,7 +1313,10 @@ There is **one extraction path**, whatever the turn's source. The worker sends e
 - **The model sees** only the prompt and the turn (§5.5.8), the whole stored turn (≤ 12,000
   characters).
 - **Rate limit**: the free tier's per-minute and per-day limits (`sharedConfig.worker.gemini`);
-  429 backs off, and a used-up daily quota waits for the reset (no fallback for quota).
+  429 backs off, and a used-up daily quota waits for the reset (no fallback for quota). With the
+  paid key set, extraction moves to it for the rest of the day instead of waiting, and `pinyin`
+  jobs run on it from the start (§5.5.7, §10 #124). A request Google answers with a 5xx stays in
+  the per-minute window but leaves the day's count (Google's own daily 429 stays the backstop).
 - **Fallback**: when Gemini is unreachable or keeps failing, the job runs on the local Ollama
   model (§1.2) with the same contract and the same v4 prompt, the reply cut to 6,000 characters as today (§10 #40).
   Fallback items carry no Gemini pinyin, so they keep the computed reading until a `pinyin` job
@@ -1423,6 +1426,10 @@ computed reading and valid readings (`pinyinSlots` in `web/lib/domain/pinyin.ts`
   a re-run's examples; Will's edit adding or changing an example (an unchanged one keeps its
   reading). Jobs queued before this have no `examples` and run as before. Older examples are
   filled by the paced backfill (§5.5.6, `--examples-pinyin`).
+- **Which key** (§10 #124). `pinyin` jobs run on the paid key (then the free one, if the paid
+  key's quota is ever used up). They were most of the free key's daily requests: one job, so one
+  or two requests, per new phrase with a dispute or an unaligned example reading, against one
+  extraction request per turn.
 
 #### 5.5.4 Card back (H3, H4; §10 #78)
 
@@ -1578,11 +1585,12 @@ pinyin): at most ~600 requests, about 10 minutes at 60 RPM.
 - PandaDen's paid key in `~/.openclaw/.env` stays; falling back to it is acceptable.
 - The worker reads two keys from `openclaw-agent`'s `~/.config/bamboo/agent.env`
   (`BAMBOO_`-prefixed per §10 #42; §10 #88; built ahead of H7 in PR #48, `worker/src/config.ts`):
-  - `BAMBOO_GEMINI_API_KEY_FREE`: everyday extraction, referee and pinyin jobs, at the free
-    tier's limits, 5/min and 20/day for `gemini-3.8-flash` (confirmed by Will in AI Studio,
+  - `BAMBOO_GEMINI_API_KEY_FREE`: everyday extraction (and pinyin jobs when no paid key is set,
+    §10 #124), at the free tier's limits, 5/min and 20/day for `gemini-3.8-flash` (confirmed by Will in AI Studio,
     2026-11-19);
-  - `BAMBOO_GEMINI_API_KEY_PAID`: used only by a run that asks for it (H7's backfill), with its
-    own per-minute and per-day limits.
+  - `BAMBOO_GEMINI_API_KEY_PAID`: a run that asks for it (H7's backfill), and since §10 #124
+    the everyday worker's pinyin jobs and extraction overflow, with its own per-minute and
+    per-day limits.
 
   **Selection:** a run uses the free key and the free limits (`GEMINI_RPM`, `GEMINI_RPD`) unless
   the worker is started with `--gemini-key=paid`
@@ -1590,8 +1598,19 @@ pinyin): at most ~600 requests, about 10 minutes at 60 RPM.
   then uses the paid key and the paid limits (`sharedConfig.worker.gemini.paid`, 60/min and
   2,000/day by default, overridden by `GEMINI_PAID_RPM`, `GEMINI_PAID_RPD`). A paid run without
   `BAMBOO_GEMINI_API_KEY_PAID` exits at startup (78, config error) instead of falling back to the
-  free key; a free run without a free key extracts on Ollama only. One process uses one key: the
-  launchd worker never passes the flag.
+  free key; a free run without a free key extracts on Ollama only. The launchd worker never
+  passes the flag.
+
+  **Key order (§10 #124).** A free run that also finds `BAMBOO_GEMINI_API_KEY_PAID` holds both
+  keys, each with its own limiter. It picks per job type the first key with quota left:
+  - `pinyin` jobs: paid, then free;
+  - extraction: free, then paid. When the free key's daily quota runs out mid-job, the same job
+    is retried on the paid key, so the attempt isn't spent.
+
+  Claims stop only when every key's quota is used up. A 5xx rest applies to both keys (it's the
+  model's, not the key's). Without the paid key a free run behaves as before (everything on the
+  free key); a paid run holds one key. Startup logs say which (`secondGeminiKey`), and each
+  job's log line names its key.
 
   H4's `BAMBOO_GEMINI_API_KEY` stays accepted as an alias for the free key (Will has renamed it in
   `agent.env`; the worker logs a deprecation warning if it's still used); a later PR drops the
@@ -1607,8 +1626,9 @@ pinyin): at most ~600 requests, about 10 minutes at 60 RPM.
   holding PandaDen's paid key. OpenClaw rotates to the next profile in the order on a 429 or
   "resource exhausted" for that turn, and puts the free profile in cooldown for as long as Google's
   retry delay says; it uses the free key again once that ends (the daily quota resets at midnight
-  Pacific). So the tutor answers on the paid key for the rest of the day, while the worker waits
-  for the reset (§10 #86) and its extractions catch up the next morning. The tutor has no model
+  Pacific). So the tutor answers on the paid key for the rest of the day. The worker did the
+  same from §10 #124 on: its extraction moves to the paid key for the rest of the day; before
+  that it waited for the reset (§10 #86). The tutor has no model
   fallback (`fallbacks: []`): Ollama stays the worker's only (CLAUDE.md › *Gemini at runtime*).
   An env key (`GEMINI_API_KEY` in `~/.openclaw/.env`) isn't used for this, because OpenClaw's
   docs don't say an env key is tried once an auth order is pinned; the explicit second profile
@@ -2387,6 +2407,7 @@ bamboo/
 | 121 | Neural voice **Xiaoxiao** (`zh-CN-XiaoxiaoNeural`) replaces Xiaoyi; SSML, pinning and storage unchanged (§6.1) | Will heard the 秤 card (displayed and pinned `cheng 4`) as che4. An A/B with the same voice showed the request was right and Azure's unpinned 秤 was the same audio, but Xiaoyi drops the -ng of a lone 4th-tone -eng syllable: slowed 30% it still had none, and 剩 `sheng 4` lost it too. Xiaoxiao and Yunxi kept it on the same SSML; Will picked Xiaoxiao. A new voice changes every clip key, so clips are re-made on warm-up or first play (well inside F0) and old ones age out by `retainDays` | Slowing one-character cards (no -ng even at −30%); speaking a lone syllable inside a word (Xiaoyi was still unclear slowed, and 25 of 374 prod phrases are one character); Yunxi (also fine; Will's pick) |
 | 122 | Speaker buttons on the Edit phrase page (phrase, slow, each shown example), reusing the card back's clips | Will wanted to hear a phrase without waiting for it in a round; the clips, fallback and displayed pinyin already exist, so this adds no API or storage. The clip follows the saved reading, so a pinyin fix is heard after Save |
 | 123 | Phrases search is live: a client form replaces the URL's query (debounced, router.replace in a transition) and the server page filters, as before; no Go button, no suggestion dropdown | The page already loads every current phrase and filters in code, so re-rendering it per query is cheap and keeps one matcher (`domain/search.ts`); the updating list is the autocomplete, so a dropdown would repeat it. The URL keeps search shareable and Back-able; replace (not push) keeps Back from stepping through keystrokes |
+| 124 | The everyday worker holds the paid key beside the free one, with a key order per job type: `pinyin` jobs paid → free, extraction free → paid (the same job retried on the paid key when the free key's daily quota runs out). A 5xx leaves the day's count (§5.5.2, §5.5.3, §5.5.7) | The free key (20/day, shared with the tutor) ran out on three days in a row in December 2026, once 17 min after the reset, and new imports then waited up to a day. Since v8/v9 the extraction carries Gemini's readings, so a pinyin job is mostly one referee call. But there is one job per new phrase with a dispute or an unaligned example, about 3–6 requests per turn against one for the extraction, and jobs left from the day before drain at the reset. Moving them leaves about 1.1 free requests per turn (about 10–15 turns a day before extraction moves to the paid key). The paid key sees about 30–60 small requests on a 10-turn day, under 3% of its 2,000/day, at cents a day. Our limiter counted 5xx retries toward the day, so outages could stop the worker before Google did | Batching phrases into one reading/referee request: it needs a new prompt, multi-claim and partial-failure handling, and still leaves about 3 free requests per turn. Batching turns: breaks the one-turn-per-request rule (attribution, §5.5.8). Folding the referee into extraction: its options come from the engine's dictionary for hanzi that exist only after extraction. Everything on the paid key: possible, but the free quota covers ordinary days, and the order keeps the free key first like the tutor's |
 
 ## Appendix A — Synthetic fixtures
 

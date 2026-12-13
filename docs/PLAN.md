@@ -122,7 +122,20 @@ H5's host change, H7's full run) are gathered by the orchestrator as inputs, as 
 | T1 Neural TTS spike | merged | [#80](https://github.com/willchan/bamboo/pull/80) |
 | T2 Neural TTS | merged | [#81](https://github.com/willchan/bamboo/pull/81) |
 | U1 Usage on term cards | merged | see PLAN-done.md |
+| Q1 Gemini quota: key order (ops, DESIGN §10 #124) | in review | this PR |
 
 Finished milestones (M0–M6, H1–H7, T1, T2, U1) and their **Notes** are in [PLAN-done.md](PLAN-done.md). Read
 one there only when your task depends on it; never read that file in full. New milestones go in
 this file and move there once merged.
+
+### Q1 Notes (Gemini quota, outside the milestone chain)
+
+- The split of the free key's requests is reasoned from the code, not measured: Will didn't OK
+  `make prod-copy`, so the pinyin_job/job counts per day weren't read. Most of the requests were
+  `pinyin` jobs, one per new phrase with a dispute or an unaligned example, which matches the
+  logged quota hits. Expected after this change: about 1.1 free requests per turn, about 3–6 paid
+  requests per turn.
+- No prompt or schema change, so no `gemini-probe`. It runs in parallel with the PR that turns
+  off the Ollama fallback: this PR only chooses which key runs a job and leaves the fallback
+  branch alone.
+- Deferred: batching phrases into one reading/referee request (§10 #124's alternatives).

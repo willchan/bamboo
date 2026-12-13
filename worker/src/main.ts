@@ -19,6 +19,7 @@ import {
   geminiKeyLog,
   readConfig,
   readGeminiKeys,
+  secondGeminiKey,
   selectGeminiKey,
   workerVersion,
 } from "./index";
@@ -33,11 +34,14 @@ const keyPath = agentEnvPath();
 let config;
 let keys;
 let selection;
+let second;
 try {
   config = readConfig();
   // Free key for everyday work; the paid key only when this run asks for it (DESIGN §5.5.7).
   keys = readGeminiKeys(process.env, keyPath);
   selection = selectGeminiKey(keys, geminiKeyChoice(process.argv.slice(2)), config.gemini);
+  // A free run also holds the paid key, if set: pinyin jobs and extraction overflow (§10 #124).
+  second = secondGeminiKey(keys, selection, config.gemini);
 } catch (e) {
   if (!(e instanceof ConfigError)) throw e;
   log(`config error: ${e.message} (see ops/worker.env.example)`);
@@ -51,24 +55,23 @@ const sha = gitSha();
 log(`${WORKER_NAME} ${version} (${sha ?? "no git sha"}) → ${config.apiUrl}`);
 
 // Variables only, never a key's value.
-for (const line of geminiKeyLog(keys, selection, keyPath)) log(line);
-const gemini = selection
-  ? new GeminiClient(
-      config.gemini.model,
-      selection.key.key,
-      new RateLimiter({
-        ...selection.limits,
-        timeZone: sharedConfig.worker.gemini.quotaTimeZone,
-      }),
-      { log },
-    )
-  : null;
+for (const line of geminiKeyLog(keys, selection, keyPath, second)) log(line);
+const client = (sel: NonNullable<typeof selection>) =>
+  new GeminiClient(
+    config.gemini.model,
+    sel.key.key,
+    new RateLimiter({ ...sel.limits, timeZone: sharedConfig.worker.gemini.quotaTimeZone }),
+    { log, keyName: sel.choice },
+  );
+const gemini = selection ? client(selection) : null;
+const geminiPaid = second ? client(second) : null;
 if (gemini) log(`gemini model: ${gemini.model}`);
 
 const worker = new Worker({
   engine: new EngineClient(config.apiUrl, config.token),
   ollama: new OllamaClient(config.ollamaUrl, config.model),
   gemini,
+  geminiPaid,
   prompt: loadPrompt(),
   pinyinPrompts: { reading: loadPrompt("pinyin_reading"), referee: loadPrompt("pinyin_referee") },
   deny: loadDenyList(config.namesDenyPath),
