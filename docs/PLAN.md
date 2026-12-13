@@ -126,3 +126,12 @@ H5's host change, H7's full run) are gathered by the orchestrator as inputs, as 
 Finished milestones (M0–M6, H1–H7, T1, T2, U1) and their **Notes** are in [PLAN-done.md](PLAN-done.md). Read
 one there only when your task depends on it; never read that file in full. New milestones go in
 this file and move there once merged.
+
+## Notes
+
+- **Everyday worker Gemini-only (Dec 2026, DESIGN §10 #124).** `sharedConfig.worker.ollamaFallback`
+  (default false): with a Gemini key the worker waits out a 5xx rest instead of extracting on
+  Ollama, and releases the attempt (the engine requeues extract jobs with `attempt - 1`, as for
+  pinyin, #116). Ollama stays for a worker with no key and `test:ollama`. No PRD change (nothing
+  user-visible). The heartbeat's `ollama_ok` is informational: the engine, Stats and `agent-check`
+  don't require it. Mac side: `make mac-update`, no probe (no prompt or schema changed).
