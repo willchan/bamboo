@@ -84,7 +84,7 @@ const gemini = new GeminiClient(
   config.gemini.model,
   selection.key.key,
   new RateLimiter({ ...selection.limits, timeZone: sharedConfig.worker.gemini.quotaTimeZone }),
-  { log },
+  { log, keyName: selection.choice },
 );
 log(`gemini model: ${gemini.model}`);
 

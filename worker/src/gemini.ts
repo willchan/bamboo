@@ -34,7 +34,11 @@ export interface GeminiOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
+  /** Which key this client holds, for logs and reports (DESIGN §5.5.7). */
+  keyName?: GeminiKeyName;
 }
+
+export type GeminiKeyName = "free" | "paid";
 
 /**
  * A JSON schema as Gemini takes it: the strict one (zod's output) without `$schema` and the limits
@@ -113,6 +117,7 @@ export class GeminiClient {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (line: string) => void;
+  readonly keyName: GeminiKeyName;
   /** generateContent requests sent by this process (H7's counts), retries included. */
   requests = 0;
 
@@ -128,6 +133,7 @@ export class GeminiClient {
     this.now = o.now ?? Date.now;
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = o.log ?? (() => {});
+    this.keyName = o.keyName ?? "free";
   }
 
   /** When the daily quota resets, if it's used up; else null. */
@@ -231,6 +237,7 @@ export class GeminiClient {
         continue;
       }
       if (res.status >= 500) {
+        this.limiter.forgetDaily();
         failures += 1;
         if (failures >= G.failuresBeforeFallback)
           throw new GeminiError("unavailable", `gemini: ${label}`);

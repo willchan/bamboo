@@ -40,6 +40,8 @@ function setup(
     rpd?: number;
     deny?: DenyList;
     idlePolls?: number;
+    /** Also give the worker a paid key (its own fake and limiter): DESIGN §5.5.7's key order. */
+    paid?: { rpd?: number };
     deps?: Partial<WorkerDeps>;
   } = {},
 ) {
@@ -64,10 +66,26 @@ function setup(
     sleep: (ms) => clock.sleep(ms, new AbortController().signal),
     log,
   });
+  const paidFake = new FakeGemini("fake-gemini-paid-0000");
+  const paidLimiter = new RateLimiter(
+    { requestsPerMinute: 100, requestsPerDay: o.paid?.rpd ?? 1000, timeZone: G.quotaTimeZone },
+    clock.now,
+  );
+  const geminiPaid = o.paid
+    ? new GeminiClient("gemini-test", paidFake.key, paidLimiter, {
+        apiUrl: "https://gemini.test/v1beta",
+        fetchFn: paidFake.fetch,
+        now: clock.now,
+        sleep: (ms) => clock.sleep(ms, new AbortController().signal),
+        log,
+        keyName: "paid",
+      })
+    : null;
   const worker = new Worker({
     engine: new EngineClient("https://bamboo.test", engine.token, engine.fetch),
     ollama: new OllamaClient("http://ollama.test", "qwen3.5:9b", ollama.fetch),
     gemini,
+    geminiPaid,
     prompt: loadPrompt(),
     pinyinPrompts: { reading: loadPrompt("pinyin_reading"), referee: loadPrompt("pinyin_referee") },
     deny: o.deny ?? parseDenyList(""),
@@ -87,7 +105,7 @@ function setup(
     idle = ms === POLL || ms === sharedConfig.worker.modelRecheckSeconds * 1000 ? idle + 1 : 0;
     if (idle >= idlePolls) worker.stop();
   };
-  return { engine, ollama, fake, clock, worker, lines, limiter, gemini };
+  return { engine, ollama, fake, clock, worker, lines, limiter, gemini, paidFake, paidLimiter };
 }
 
 describe("RateLimiter", () => {
@@ -104,6 +122,23 @@ describe("RateLimiter", () => {
     expect(l.waitMs()).toBe(50_000);
     t += 50_000;
     expect(l.waitMs()).toBe(0);
+  });
+
+  it("forgets a request Google answered with a 5xx from the day's count, not the minute's", () => {
+    const t = 1_000_000;
+    const l = new RateLimiter(
+      { requestsPerMinute: 2, requestsPerDay: 2, timeZone: "UTC" },
+      () => t,
+    );
+    l.record();
+    l.forgetDaily();
+    expect(l.today).toBe(0);
+    l.record();
+    expect(l.waitMs()).toBeGreaterThan(0); // both still in the minute window
+    expect(l.quotaResetAt()).toBeNull();
+    l.forgetDaily();
+    l.forgetDaily(); // never below zero
+    expect(l.today).toBe(0);
   });
 
   it("counts the day and resets at midnight Pacific", () => {
@@ -809,5 +844,93 @@ describe("pinyin jobs", () => {
     await worker.run();
     expect(engine.claimTypes.every((t) => !t?.includes("pinyin"))).toBe(true);
     expect(engine.jobs[0]!.status).toBe("queued");
+  });
+});
+
+// DESIGN §5.5.7, §10 #125: pinyin jobs on the paid key, extraction on the free key and then the
+// paid one once the free key's daily quota is used up. Without a paid key, nothing changes.
+describe("key order (free and paid keys)", () => {
+  const slots: PinyinJobInput["slots"] = [
+    { char: "我", computed: "wǒ", readings: ["wǒ"] },
+    { char: "得", computed: "dé", readings: ["dé", "děi", "de"] },
+    { char: "走", computed: "zǒu", readings: ["zǒu"] },
+  ];
+  const job: PinyinJobInput = {
+    phrase_id: "p1",
+    hanzi: "我得走",
+    context: [],
+    slots,
+    gemini: ["wǒ", "děi", "zǒu"],
+  };
+  const referee = JSON.stringify({ choices: [{ sentence: 0, index: 1, reading: "děi" }] });
+
+  it("runs a pinyin job on the paid key, never spending the free key's requests", async () => {
+    const { engine, fake, paidFake, worker, limiter, paidLimiter, lines } = setup({ paid: {} });
+    engine.addPinyin(job);
+    paidFake.replies = [referee];
+    await worker.run();
+    expect(engine.completes[0]).toMatchObject({ status: "done", model: "gemini-test" });
+    expect(fake.bodies).toHaveLength(0);
+    expect(paidFake.bodies).toHaveLength(1);
+    expect([limiter.today, paidLimiter.today]).toEqual([0, 1]);
+    expect(worker.reports[0]).toMatchObject({ key: "paid" });
+    expect(lines.some((l) => /pinyin pinyin-1 .*on gemini-test \(paid key\)/u.test(l))).toBe(true);
+  });
+
+  it("extracts on the free key while it has quota", async () => {
+    const { engine, fake, paidFake, worker } = setup({ paid: {} });
+    engine.add(TURN);
+    fake.replies = [VALID];
+    await worker.run();
+    expect(engine.completes[0]).toMatchObject({ status: "done", model: "gemini-test" });
+    expect(fake.bodies).toHaveLength(1);
+    expect(paidFake.bodies).toHaveLength(0);
+    expect(worker.reports[0]).toMatchObject({ key: "free" });
+  });
+
+  it("the free key's daily quota sends the same extraction to the paid key, and claims go on", async () => {
+    const { engine, fake, paidFake, worker, limiter, ollama } = setup({ paid: {} });
+    engine.add(TURN);
+    engine.add(TURN, "job-2");
+    fake.replies = [{ status: 429, daily: true }];
+    paidFake.replies = [VALID, VALID];
+    await worker.run();
+    expect(engine.completes.map((c) => [c.job_id, c.attempt, c.status])).toEqual([
+      ["job-1", 1, "done"],
+      ["job-2", 1, "done"],
+    ]);
+    expect(limiter.quotaResetAt()).not.toBeNull();
+    expect(fake.bodies).toHaveLength(1);
+    expect(paidFake.bodies).toHaveLength(2);
+    expect(ollama.chatBodies).toHaveLength(0);
+    expect(worker.claimTypes()).toEqual(["extract_turn", "pinyin"]);
+  });
+
+  it("a pinyin job falls back to the free key once the paid key's quota is used up", async () => {
+    const { engine, fake, paidFake, worker, paidLimiter } = setup({ paid: { rpd: 1 } });
+    paidLimiter.record();
+    engine.addPinyin(job);
+    fake.replies = [referee];
+    await worker.run();
+    expect(engine.completes[0]).toMatchObject({ status: "done" });
+    expect([fake.bodies.length, paidFake.bodies.length]).toEqual([1, 0]);
+  });
+
+  it("claims nothing once both keys' daily quotas are used up", () => {
+    const { worker, limiter, paidLimiter } = setup({ paid: {} });
+    limiter.exhaust();
+    paidLimiter.exhaust();
+    expect(worker.claimTypes()).toEqual([]);
+    expect(worker.geminiOk()).toBe(false);
+  });
+
+  it("regression: a 503 that is retried counts once against the day, not twice", async () => {
+    const { engine, fake, worker, limiter } = setup();
+    engine.add(TURN);
+    fake.replies = [503, VALID];
+    await worker.run();
+    expect(engine.completes[0]).toMatchObject({ status: "done" });
+    expect(fake.bodies).toHaveLength(2);
+    expect(limiter.today).toBe(1);
   });
 });

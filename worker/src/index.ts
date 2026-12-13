@@ -40,6 +40,7 @@ export {
   geminiKeyLog,
   readConfig,
   readGeminiKeys,
+  secondGeminiKey,
   selectGeminiKey,
 } from "./config";
 export { EngineClient } from "./api";

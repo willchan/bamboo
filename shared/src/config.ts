@@ -142,7 +142,8 @@ export const sharedConfig = {
      * project in AI Studio (aistudio.google.com/rate-limit; Google's rate-limit page lists no
      * numbers), so these are conservative defaults that `GEMINI_RPM` / `GEMINI_RPD` in
      * worker.env override. A 429 is the backstop: the worker backs off, and a used-up daily
-     * quota waits for the reset at midnight Pacific (no fallback for quota).
+     * quota waits for the reset at midnight Pacific (no fallback for quota), unless the paid key
+     * is set: a free run also holds it, for pinyin jobs and extraction overflow (§10 #125).
      */
     gemini: {
       model: "gemini-3.8-flash",

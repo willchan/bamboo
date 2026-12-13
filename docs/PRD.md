@@ -211,8 +211,8 @@ In order of preference:
    Its answer is the only reply: no "✅ … queued" summary follows a question. It never puts a
    person's name in an answer (it says 宝宝, 孩子, 阿姨, 月嫂 or 妈妈) or personal health
    specifics, because every answer becomes cards. When the free Gemini quota is used up for the
-   day, it keeps answering on PandaDen's paid key; the cards from those answers arrive after the
-   quota resets.
+   day, it keeps answering on PandaDen's paid key, and the cards from those answers keep coming
+   too: the worker moves to the paid key as well, so nothing waits for the reset.
 2. **Share link** (3 taps): in the Gemini app, Share → Discord → `#bamboo`.
 3. **PDF** (fallback, always supported): a printed conversation shared to `#bamboo`.
 4. **Pasted answer**: a single Gemini answer pasted into `#bamboo`, or into the PWA's paste box.

@@ -200,7 +200,8 @@ export type GeminiReply =
   | { status: number; error: Record<string, unknown> };
 
 export class FakeGemini {
-  readonly key = "fake-gemini-key-0000";
+  /** A second fake (e.g. the paid key's) takes another synthetic key. */
+  constructor(readonly key = "fake-gemini-key-0000") {}
   replies: GeminiReply[] = [];
   readonly bodies: { body: Record<string, unknown>; url: string; headers: Headers }[] = [];
 

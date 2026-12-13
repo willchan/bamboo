@@ -29,6 +29,7 @@ bamboo-tools ask --text-file <txt> / turn --question-file … --answer-file … 
 pnpm smoke https://bamboo-panda.vercel.app   # after each deploy (prod): public, read-only checks, no secrets (cloud: README › After each deploy)
 # idle polling is throttled: worker.idleMaxSeconds, tools.automation.replies in shared/src/config.ts (DESIGN §10 #110)
 make worker-install / worker-logs / agent-install / agent-check / mac-update   # Mac mini, as openclaw-agent (DESIGN §8.3); DRY_RUN=1 make agent-install
+# the launchd worker uses the free key, plus BAMBOO_GEMINI_API_KEY_PAID when set: pinyin jobs and extraction overflow (DESIGN §5.5.7, §10 #125); its startup log says which
 KICKSTART=1 make mac-update                # also restart the worker when nothing new was pulled
 LAUNCHD_DOMAIN=gui/$(id -u) make worker-install   # force a launchd domain (default: where it's loaded, else gui/; needs openclaw-agent logged in at the Mac)
 pnpm --filter @bamboo/worker test:ollama   # opt-in eval: synthetic turns through the local Ollama model (the opt-in fallback)

@@ -11,6 +11,7 @@ import {
   geminiKeyLog,
   readConfig,
   readGeminiKeys,
+  secondGeminiKey,
   selectGeminiKey,
 } from "./config";
 
@@ -242,6 +243,28 @@ describe("Gemini keys (fake keys and synthetic files only)", () => {
     expect(geminiKeyLog(keys, selectGeminiKey(keys, "paid", limits), p).at(-1)).toBe(
       "gemini: using the paid key (BAMBOO_GEMINI_API_KEY_PAID), 60/min, 2000/day",
     );
+  });
+
+  it("a free run also holds the paid key when it's set (§10 #125); a paid run holds one key", () => {
+    const both = readGeminiKeys(
+      { BAMBOO_GEMINI_API_KEY_FREE: FREE, BAMBOO_GEMINI_API_KEY_PAID: PAID },
+      "/nonexistent/agent.env",
+    );
+    const free = selectGeminiKey(both, "free", limits);
+    const second = secondGeminiKey(both, free, limits);
+    expect(second).toMatchObject({ choice: "paid", key: { key: PAID }, limits: limits.paid });
+    expect(geminiKeyLog(both, free, "/a.env", second).at(-1)).toBe(
+      "gemini: pinyin jobs, and extraction once the free quota is used up, on the paid key (BAMBOO_GEMINI_API_KEY_PAID), 60/min, 2000/day",
+    );
+    expect(secondGeminiKey(both, selectGeminiKey(both, "paid", limits), limits)).toBeNull();
+
+    const freeOnly = readGeminiKeys({ BAMBOO_GEMINI_API_KEY_FREE: FREE }, "/nonexistent/agent.env");
+    const sel = selectGeminiKey(freeOnly, "free", limits);
+    expect(secondGeminiKey(freeOnly, sel, limits)).toBeNull();
+    expect(geminiKeyLog(freeOnly, sel, "/a.env").at(-1)).toBe(
+      "gemini: paid key not set; pinyin jobs on the free key too",
+    );
+    expect(secondGeminiKey(readGeminiKeys({}, "/nonexistent/agent.env"), null, limits)).toBeNull();
   });
 
   it("agentEnvPath honours BAMBOO_AGENT_ENV", () => {
