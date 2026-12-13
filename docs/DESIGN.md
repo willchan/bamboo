@@ -28,7 +28,7 @@
 ```
 
 > **Changing (§5.5, §10 #74–#83):** Gemini replaces Ollama for tutoring (the `#bamboo` agent)
-> and extraction (the worker); Ollama stays only as the worker's fallback. The engine on Vercel
+> and extraction (the worker); Ollama is only an opt-in fallback (off since §10 #124). The engine on Vercel
 > still makes no LLM call.
 
 **Ownership rule (same as PandaBase):** the State Engine (`/web` + `/db`) owns all data and
@@ -1035,11 +1035,11 @@ only the unknown turns, chunked to ≤ 2 MB.
 `bamboo-tools segment --url <link> | --file <pdf>` is a dry run. It prints the title, the turn
 count, and the first and last 5 user prompts, and makes no API calls.
 
-### 5.3 `extract_turn` (worker → Gemini, Ollama fallback)
+### 5.3 `extract_turn` (worker → Gemini; Ollama only opt-in)
 
 **Since H4 (§5.5.2, §10 #74, #76):** the worker sends each turn to Gemini with
 `extract_turn.v4` (no frames; several examples; Gemini's pinyin; breakdowns and glosses),
-rate-limited to the free tier, with Ollama as the fallback (same prompt and schema) and a
+rate-limited to the free tier, with Ollama as an opt-in fallback (off since §10 #124; same prompt and schema) and a
 Mac-side name filter; the worker part below describes it. The contract and prompt guidance that
 follow are v3's, which v4 extends as §5.5.2 says.
 
@@ -1111,8 +1111,9 @@ Gemini was unavailable (503, timeout, network error, rate limit, daily quota, or
 engine puts the job back to `queued` with `attempt` decremented, so it doesn't count toward
 `maxAttempts`. A refusal, invalid output (422) and an expired lease still count. The worker only
 claims `pinyin` jobs while Gemini is up and has quota, so a release doesn't spin. `extract_turn`
-jobs keep the old rule (a `released` sent for one counts as a failure); they fall back to Ollama
-instead. Migration `0011_requeue_transient_pinyin` requeued the `failed` pinyin jobs whose last
+jobs follow the same rule since §10 #124: an extract attempt that failed because Gemini was
+unavailable (5xx, network) is `released`, and the engine requeues it with `attempt - 1`; the
+worker waits instead of falling back. Migration `0011_requeue_transient_pinyin` requeued the `failed` pinyin jobs whose last
 error was one of those, once (idempotent; logs `pinyin_jobs_requeued {count}`).
 
 **The worker** (`worker/src/`, M4; tunables in `sharedConfig.worker`):
@@ -1314,10 +1315,14 @@ There is **one extraction path**, whatever the turn's source. The worker sends e
   characters).
 - **Rate limit**: the free tier's per-minute and per-day limits (`sharedConfig.worker.gemini`);
   429 backs off, and a used-up daily quota waits for the reset (no fallback for quota).
-- **Fallback**: when Gemini is unreachable or keeps failing, the job runs on the local Ollama
-  model (§1.2) with the same contract and the same v4 prompt, the reply cut to 6,000 characters as today (§10 #40).
-  Fallback items carry no Gemini pinyin, so they keep the computed reading until a `pinyin` job
-  (§5.5.3) has run. `job.model` records which model ran.
+- **Fallback (off by default, §10 #124)**: with `sharedConfig.worker.ollamaFallback` false, a
+  worker with a Gemini key never extracts on Ollama: while Gemini rests after a 5xx or network
+  failure it claims nothing and waits (like quota), and the attempt that hit the failure is
+  `released`, not counted. Set true, or a worker with no Gemini key, and a failing Gemini sends
+  the job to the local Ollama model (§1.2) with the same contract and v4 prompt, the reply cut to
+  6,000 characters (§10 #40). Fallback items carry no Gemini pinyin, and their examples must be
+  copied from the turn (§4.6), so Gemini-written ones are dropped; `job.model` records which
+  model ran.
 - **Name filter**: before posting, the worker drops anything extracted that contains a name from
   the deny-list (§5.5.8); only a count (`dropped_name`) leaves the Mac.
 
@@ -1526,7 +1531,7 @@ Gemini requests including retries, minutes), `review_log` and reviewed cards bef
 and an estimate for the turns left (requests per turn × turns; the slower of this run's pace and
 the per-minute limit).
 
-The backfill worker is **Gemini only** (H7 fix, §10 #94): no Ollama fallback. While Gemini rests
+The backfill worker is **Gemini only** (H7 fix, §10 #94; the everyday worker too since §10 #124): no Ollama fallback. While Gemini rests
 after a 5xx or network failure it claims nothing and waits, so pinyin jobs (which need Gemini,
 and are claimed before re-runs) are done before it goes idle. A request Gemini refuses (a 4xx
 other than 429) is a bug, not an outage: the job is reported failed and the run stops (exit 2)
@@ -2387,6 +2392,7 @@ bamboo/
 | 121 | Neural voice **Xiaoxiao** (`zh-CN-XiaoxiaoNeural`) replaces Xiaoyi; SSML, pinning and storage unchanged (§6.1) | Will heard the 秤 card (displayed and pinned `cheng 4`) as che4. An A/B with the same voice showed the request was right and Azure's unpinned 秤 was the same audio, but Xiaoyi drops the -ng of a lone 4th-tone -eng syllable: slowed 30% it still had none, and 剩 `sheng 4` lost it too. Xiaoxiao and Yunxi kept it on the same SSML; Will picked Xiaoxiao. A new voice changes every clip key, so clips are re-made on warm-up or first play (well inside F0) and old ones age out by `retainDays` | Slowing one-character cards (no -ng even at −30%); speaking a lone syllable inside a word (Xiaoyi was still unclear slowed, and 25 of 374 prod phrases are one character); Yunxi (also fine; Will's pick) |
 | 122 | Speaker buttons on the Edit phrase page (phrase, slow, each shown example), reusing the card back's clips | Will wanted to hear a phrase without waiting for it in a round; the clips, fallback and displayed pinyin already exist, so this adds no API or storage. The clip follows the saved reading, so a pinyin fix is heard after Save |
 | 123 | Phrases search is live: a client form replaces the URL's query (debounced, router.replace in a transition) and the server page filters, as before; no Go button, no suggestion dropdown | The page already loads every current phrase and filters in code, so re-rendering it per query is cheap and keeps one matcher (`domain/search.ts`); the updating list is the autocomplete, so a dropdown would repeat it. The URL keeps search shareable and Back-able; replace (not push) keeps Back from stepping through keystrokes |
+| 124 | **The everyday worker is Gemini only** (`sharedConfig.worker.ollamaFallback`, default false; `Worker`'s `geminiOnly` defaults to "a Gemini key is set and the flag is off"). A 5xx or network failure rests Gemini 10 min and the worker claims nothing meanwhile; the failed attempt is `released` (extract jobs now use #116's status: the engine requeues with `attempt - 1`). A worker with no Gemini key still extracts on Ollama; the heartbeat's `ollama_ok` is informational (nothing in the engine, Stats or `agent-check` requires it) | Gemini returned 503 on and off from Nov 30 to Dec 12, and about 15 of 24 new extraction jobs in that time ran on qwen. A fallback job loses Gemini's examples (the fallback's must be copied verbatim, #103; qwen writes its own, so all are dropped) and its pinyin: 7 of the 9 terms with no examples came from fallback jobs. A late Gemini answer beats an early worse one, and the queue never expires (no budget). Releasing keeps a long outage from failing jobs after `maxAttempts` | Removing the Ollama code (still the worker's route with no key, and `test:ollama`). Counting a 503 as an attempt (3 outages would fail a job for good) |
 
 ## Appendix A — Synthetic fixtures
 

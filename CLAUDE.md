@@ -13,7 +13,7 @@ The pieces:
 - an authenticated HTTP API between them.
 
 It's all TypeScript. It follows PandaBase's stack and conventions (`github.com/willchan/pandabase`)
-and shares that Mac's OpenClaw (and its Ollama, now only the worker's fallback).
+and shares that Mac's OpenClaw (and its Ollama, now only an opt-in fallback for the worker, off by default).
 
 ## Start here
 
@@ -75,8 +75,8 @@ for `docs/PLAN-done.md` (finished milestones).
   containing the term, accepted only from a Gemini job, never promoted to a sentence card;
   DESIGN §10 #103).
 - **Gemini at runtime, nothing else.** The `#bamboo` agent (tutor, Gemini Flash) and the
-  worker's extraction (Gemini, free-tier key) are the only LLM calls; Ollama is only the worker's
-  fallback, and the engine on Vercel calls no LLM. An extraction request carries only the prompt
+  worker's extraction (Gemini, free-tier key) are the only LLM calls; Ollama is only an opt-in worker
+  fallback (off by default, DESIGN §10 #124), and the engine on Vercel calls no LLM. An extraction request carries only the prompt
   and one turn (a `pinyin` job's: the prompt and one phrase with its examples). The tutor never
   writes cards: every turn goes through the worker and the engine's checks. The agent never reads
   a share link, PDF or pasted answer itself (DESIGN §5.5, §10 #74; the worker is on Gemini since

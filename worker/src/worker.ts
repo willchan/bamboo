@@ -104,10 +104,13 @@ export class Worker {
   private lastGeminiState = "";
   /** Why a `geminiOnly` run stopped early: Gemini's refusal (sanitized), else null. */
   refused: string | null = null;
+  /** Never extract on Ollama while a Gemini key is set (`geminiOnly`, else the config flag). */
+  private readonly geminiOnly: boolean;
   /** Jobs finished by this process (for logs and tests). */
   readonly reports: JobReport[] = [];
 
   constructor(private readonly d: WorkerDeps) {
+    this.geminiOnly = d.geminiOnly ?? (!!d.gemini && !W.ollamaFallback);
     this.now = d.now ?? Date.now;
     this.sleep = d.sleep ?? abortableSleep;
   }
@@ -134,7 +137,7 @@ export class Worker {
     // A used-up quota waits for the reset: no Ollama for quota (DESIGN §5.5.2).
     if (g && g.quotaResetAt() !== null) return [];
     if (this.geminiOk()) return ["extract_turn", "pinyin"];
-    if (this.d.geminiOnly) return [];
+    if (this.geminiOnly) return [];
     return this.modelOk ? ["extract_turn"] : [];
   }
 
@@ -148,7 +151,7 @@ export class Worker {
         state = `gemini: daily quota used up; not claiming until ${new Date(reset).toISOString()}`;
       else if (this.now() < this.geminiDownUntil)
         state = `gemini resting until ${new Date(this.geminiDownUntil).toISOString()}; ${
-          this.d.geminiOnly ? "waiting for gemini (gemini only)" : "extracting on ollama"
+          this.geminiOnly ? "waiting for gemini (gemini only)" : "extracting on ollama"
         }`;
       else state = `gemini ok: ${g.model}`;
     }
@@ -159,7 +162,7 @@ export class Worker {
   async run(): Promise<void> {
     const { log, model, pollIntervalMs } = this.d;
     log(
-      `started: gemini ${this.d.gemini?.model ?? "off"}, fallback ${this.d.geminiOnly ? "off (gemini only)" : model}, prompt ${this.d.prompt.version}, poll ${pollIntervalMs / 1000}s`,
+      `started: gemini ${this.d.gemini?.model ?? "off"}, fallback ${this.geminiOnly ? "off (gemini only)" : model}, prompt ${this.d.prompt.version}, poll ${pollIntervalMs / 1000}s`,
     );
     if (this.d.deny.loaded) {
       log(`name filter: ${this.d.deny.count} name(s) from ${this.d.deny.path}`);
@@ -239,6 +242,7 @@ export class Worker {
     let model = this.d.model;
     let latency = 0;
     let quota: string | null = null;
+    let released = false;
 
     if (gemini && this.geminiOk()) {
       const g = await extractTurn(gemini, prompt, job.input, this.now, {
@@ -255,10 +259,12 @@ export class Worker {
       } else {
         const why = g.modelError ? g.error : "gemini: invalid output after the repair turn";
         if (g.modelError) this.restGemini(why);
-        if (this.d.geminiOnly) {
+        if (this.geminiOnly) {
           // No fallback: report it failed (it goes back to the queue while attempts are left).
           x = g;
           model = gemini.model;
+          // Unavailable (5xx, network): no answer, so the attempt isn't spent (§10 #124).
+          released = g.modelError instanceof GeminiError && g.modelError.kind === "unavailable";
           if (g.modelError instanceof GeminiError && g.modelError.kind === "rejected") {
             this.refused = g.error;
             this.d.log(`job ${job.job_id}: gemini refused the request; stopping (gemini only)`);
@@ -311,7 +317,11 @@ export class Worker {
         trimmed_over_cap: extraction.trimmed,
       };
     } else {
-      body = { ...base, status: "failed", error: extraction.error.slice(0, 2000) };
+      body = {
+        ...base,
+        status: released ? "released" : "failed",
+        error: extraction.error.slice(0, 2000),
+      };
     }
     const items = body.status === "done" ? (body.result as { items: unknown[] }).items.length : 0;
     return this.report(job, body, {
@@ -346,7 +356,7 @@ export class Worker {
         if (r.modelError instanceof GeminiError && r.modelError.kind !== "quota")
           this.restGemini(r.error);
         if (
-          this.d.geminiOnly &&
+          this.geminiOnly &&
           r.modelError instanceof GeminiError &&
           r.modelError.kind === "rejected"
         ) {
