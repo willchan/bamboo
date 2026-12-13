@@ -245,7 +245,7 @@ describe("Gemini keys (fake keys and synthetic files only)", () => {
     );
   });
 
-  it("a free run also holds the paid key when it's set (§10 #124); a paid run holds one key", () => {
+  it("a free run also holds the paid key when it's set (§10 #125); a paid run holds one key", () => {
     const both = readGeminiKeys(
       { BAMBOO_GEMINI_API_KEY_FREE: FREE, BAMBOO_GEMINI_API_KEY_PAID: PAID },
       "/nonexistent/agent.env",

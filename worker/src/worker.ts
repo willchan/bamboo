@@ -5,7 +5,7 @@
 // Since H4, extraction runs on Gemini (rate-limited to the free tier) and falls back to Ollama
 // when Gemini is unreachable or keeps failing; a used-up daily quota stops claims until the reset
 // instead (no fallback for quota). `pinyin` jobs need Gemini and are only claimed while it's
-// usable. With a paid key too (§10 #124), each job type has a key order: pinyin jobs paid, then
+// usable. With a paid key too (§10 #125), each job type has a key order: pinyin jobs paid, then
 // free; extraction free, then paid once the free key's daily quota is used up. Every result goes through the name filter before it's posted. `stop()` (SIGTERM) lets
 // the current job finish and be reported, then `run()` returns.
 import {
@@ -41,7 +41,7 @@ export interface WorkerDeps {
   /** Null when `BAMBOO_GEMINI_API_KEY_FREE` isn't set: Ollama only, no pinyin jobs. */
   gemini: GeminiModel | null;
   /**
-   * The paid key beside the free one (DESIGN §5.5.7, §10 #124): pinyin jobs run on it first, and
+   * The paid key beside the free one (DESIGN §5.5.7, §10 #125): pinyin jobs run on it first, and
    * extraction once the free key's daily quota is used up. Null or unset: the free key does all.
    */
   geminiPaid?: GeminiModel | null;
@@ -114,10 +114,13 @@ export class Worker {
   private lastGeminiState = "";
   /** Why a `geminiOnly` run stopped early: Gemini's refusal (sanitized), else null. */
   refused: string | null = null;
+  /** Never extract on Ollama while a Gemini key is set (`geminiOnly`, else the config flag). */
+  private readonly geminiOnly: boolean;
   /** Jobs finished by this process (for logs and tests). */
   readonly reports: JobReport[] = [];
 
   constructor(private readonly d: WorkerDeps) {
+    this.geminiOnly = d.geminiOnly ?? (!!d.gemini && !W.ollamaFallback);
     this.now = d.now ?? Date.now;
     this.sleep = d.sleep ?? abortableSleep;
   }
@@ -138,7 +141,7 @@ export class Worker {
   }
 
   /**
-   * The key a job type runs on now: the first in its order with quota left (§10 #124). Pinyin
+   * The key a job type runs on now: the first in its order with quota left (§10 #125). Pinyin
    * jobs: paid, then free; extraction: free, then paid. Null when every key's quota is used up.
    */
   private client(type: JobType): GeminiModel | null {
@@ -158,7 +161,7 @@ export class Worker {
     // A used-up quota waits for the reset: no Ollama for quota (DESIGN §5.5.2).
     if (keys.length && keys.every((g) => g.quotaResetAt() !== null)) return [];
     if (this.geminiOk()) return ["extract_turn", "pinyin"];
-    if (this.d.geminiOnly) return [];
+    if (this.geminiOnly) return [];
     return this.modelOk ? ["extract_turn"] : [];
   }
 
@@ -173,7 +176,7 @@ export class Worker {
         state = `gemini: daily quota used up; not claiming until ${new Date(reset).toISOString()}`;
       else if (this.now() < this.geminiDownUntil)
         state = `gemini resting until ${new Date(this.geminiDownUntil).toISOString()}; ${
-          this.d.geminiOnly ? "waiting for gemini (gemini only)" : "extracting on ollama"
+          this.geminiOnly ? "waiting for gemini (gemini only)" : "extracting on ollama"
         }`;
       else state = `gemini ok: ${g.model}`;
     }
@@ -184,7 +187,7 @@ export class Worker {
   async run(): Promise<void> {
     const { log, model, pollIntervalMs } = this.d;
     log(
-      `started: gemini ${this.d.gemini?.model ?? "off"}, fallback ${this.d.geminiOnly ? "off (gemini only)" : model}, prompt ${this.d.prompt.version}, poll ${pollIntervalMs / 1000}s`,
+      `started: gemini ${this.d.gemini?.model ?? "off"}, fallback ${this.geminiOnly ? "off (gemini only)" : model}, prompt ${this.d.prompt.version}, poll ${pollIntervalMs / 1000}s`,
     );
     if (this.d.deny.loaded) {
       log(`name filter: ${this.d.deny.count} name(s) from ${this.d.deny.path}`);
@@ -265,8 +268,9 @@ export class Worker {
     let key: GeminiKeyName | undefined;
     let latency = 0;
     let quota: string | null = null;
+    let released = false;
 
-    // The free key, then the paid one when the free key's daily quota runs out mid-job (§10 #124).
+    // The free key, then the paid one when the free key's daily quota runs out mid-job (§10 #125).
     let gemini = this.geminiOk() ? this.client("extract_turn") : null;
     while (gemini) {
       const g = await extractTurn(gemini, prompt, job.input, this.now, {
@@ -291,10 +295,12 @@ export class Worker {
       } else {
         const why = g.modelError ? g.error : "gemini: invalid output after the repair turn";
         if (g.modelError) this.restGemini(why);
-        if (this.d.geminiOnly) {
+        if (this.geminiOnly) {
           // No fallback: report it failed (it goes back to the queue while attempts are left).
           x = g;
           model = gemini.model;
+          // Unavailable (5xx, network): no answer, so the attempt isn't spent (§10 #124).
+          released = g.modelError instanceof GeminiError && g.modelError.kind === "unavailable";
           if (g.modelError instanceof GeminiError && g.modelError.kind === "rejected") {
             this.refused = g.error;
             this.d.log(`job ${job.job_id}: gemini refused the request; stopping (gemini only)`);
@@ -348,7 +354,11 @@ export class Worker {
         trimmed_over_cap: extraction.trimmed,
       };
     } else {
-      body = { ...base, status: "failed", error: extraction.error.slice(0, 2000) };
+      body = {
+        ...base,
+        status: released ? "released" : "failed",
+        error: extraction.error.slice(0, 2000),
+      };
     }
     const items = body.status === "done" ? (body.result as { items: unknown[] }).items.length : 0;
     return this.report(job, body, {
@@ -361,7 +371,7 @@ export class Worker {
   }
 
   private async processPinyin(job: ClaimedPinyinJob): Promise<JobReport> {
-    // The paid key first, then the free one (§10 #124).
+    // The paid key first, then the free one (§10 #125).
     const gemini = this.geminiOk() ? this.client("pinyin") : null;
     const base = {
       job_id: job.job_id,
@@ -389,7 +399,7 @@ export class Worker {
         if (r.modelError instanceof GeminiError && r.modelError.kind !== "quota")
           this.restGemini(r.error);
         if (
-          this.d.geminiOnly &&
+          this.geminiOnly &&
           r.modelError instanceof GeminiError &&
           r.modelError.kind === "rejected"
         ) {

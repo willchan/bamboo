@@ -40,7 +40,7 @@ try {
   // Free key for everyday work; the paid key only when this run asks for it (DESIGN §5.5.7).
   keys = readGeminiKeys(process.env, keyPath);
   selection = selectGeminiKey(keys, geminiKeyChoice(process.argv.slice(2)), config.gemini);
-  // A free run also holds the paid key, if set: pinyin jobs and extraction overflow (§10 #124).
+  // A free run also holds the paid key, if set: pinyin jobs and extraction overflow (§10 #125).
   second = secondGeminiKey(keys, selection, config.gemini);
 } catch (e) {
   if (!(e instanceof ConfigError)) throw e;

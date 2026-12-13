@@ -251,7 +251,7 @@ export function selectGeminiKey(
 }
 
 /**
- * The paid key beside a free run's (DESIGN §5.5.7, §10 #124): pinyin jobs run on it, and
+ * The paid key beside a free run's (DESIGN §5.5.7, §10 #125): pinyin jobs run on it, and
  * extraction once the free key's daily quota is used up. Null in a paid run (one key does all),
  * without a free key (Ollama only), or when the paid key isn't set (the free key does all).
  */

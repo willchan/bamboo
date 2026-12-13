@@ -101,7 +101,8 @@ function setup(
   let idle = 0;
   const idlePolls = o.idlePolls ?? 1;
   clock.afterSleep = (ms) => {
-    idle = ms === POLL ? idle + 1 : 0;
+    // A poll wait or a wait for a resting Gemini (nothing to claim) counts as idle.
+    idle = ms === POLL || ms === sharedConfig.worker.modelRecheckSeconds * 1000 ? idle + 1 : 0;
     if (idle >= idlePolls) worker.stop();
   };
   return { engine, ollama, fake, clock, worker, lines, limiter, gemini, paidFake, paidLimiter };
@@ -264,8 +265,29 @@ describe("worker on Gemini", () => {
     expect(limiter.quotaResetAt()).toBeNull();
   });
 
-  it("falls back to Ollama when Gemini keeps failing, without Gemini's pinyin, and rests Gemini", async () => {
+  it("regression: a 503 rest never extracts on Ollama by default; the job is released, not failed", async () => {
     const { engine, fake, worker, clock, ollama, lines } = setup({ idlePolls: 1 });
+    engine.add(TURN);
+    engine.add(TURN, "job-2");
+    fake.replies = [503, 503, VALID, VALID];
+    ollama.replies = [VALID, VALID];
+    await worker.run();
+    expect(ollama.chatBodies).toHaveLength(0);
+    // The attempt is handed back, and nothing is claimed while Gemini rests.
+    expect(engine.completes[0]).toMatchObject({ job_id: "job-1", status: "released" });
+    expect(engine.completes.every((c) => c.model !== "qwen3.5:9b")).toBe(true);
+    expect(engine.claimTypes.slice(1).every((t) => !t || t.length === 0)).toBe(true);
+    expect(lines.some((l) => l.includes("fallback off (gemini only)"))).toBe(true);
+    // After the rest, Gemini serves the queue again.
+    clock.t += G.downMinutes * 60_000;
+    expect(worker.geminiOk()).toBe(true);
+  });
+
+  it("falls back to Ollama when Gemini keeps failing, without Gemini's pinyin, and rests Gemini (opt-in)", async () => {
+    const { engine, fake, worker, clock, ollama, lines } = setup({
+      idlePolls: 1,
+      deps: { geminiOnly: false },
+    });
     engine.add(TURN);
     engine.add(TURN, "job-2");
     fake.replies = [503, "network"];
@@ -291,8 +313,8 @@ describe("worker on Gemini", () => {
     expect(worker.geminiOk()).toBe(true);
   });
 
-  it("a key Gemini refuses (4xx) also falls back", async () => {
-    const { engine, fake, worker, ollama } = setup();
+  it("a key Gemini refuses (4xx) also falls back (opt-in)", async () => {
+    const { engine, fake, worker, ollama } = setup({ deps: { geminiOnly: false } });
     engine.add(TURN);
     fake.replies = [403];
     ollama.replies = [VALID];
@@ -536,7 +558,7 @@ describe("a request Gemini refuses (H7's 400)", () => {
   };
 
   it("logs Google's message and field violations, never the turn", async () => {
-    const { engine, fake, worker, lines, ollama } = setup();
+    const { engine, fake, worker, lines, ollama } = setup({ deps: { geminiOnly: false } });
     engine.add(TURN);
     fake.replies = [BAD_SCHEMA];
     ollama.replies = [VALID];
@@ -545,7 +567,7 @@ describe("a request Gemini refuses (H7's 400)", () => {
     expect(line).toContain("INVALID_ARGUMENT");
     expect(line).toContain("Unknown name");
     expect(line).toContain("field generation_config: Cannot find field.");
-    // The everyday worker still falls back.
+    // An opted-in everyday worker falls back.
     expect(engine.completes[0]).toMatchObject({ status: "done", model: "qwen3.5:9b" });
     for (const l of lines) {
       expect(l).not.toContain(TURN.reply_text.slice(0, 12));
@@ -588,8 +610,8 @@ describe("a request Gemini refuses (H7's 400)", () => {
     await worker.run();
     expect(ollama.chatBodies).toHaveLength(0);
     expect(engine.completes.map((c) => [c.job_id, c.attempt, c.status])).toEqual([
-      ["rerun-1", 1, "failed"],
-      ["rerun-1", 2, "done"],
+      ["rerun-1", 1, "released"],
+      ["rerun-1", 1, "done"], // the released attempt was handed back
     ]);
     expect(worker.refused).toBeNull();
     // Nothing runs on Ollama, so the rest line says it waits for Gemini.
@@ -825,7 +847,7 @@ describe("pinyin jobs", () => {
   });
 });
 
-// DESIGN §5.5.7, §10 #124: pinyin jobs on the paid key, extraction on the free key and then the
+// DESIGN §5.5.7, §10 #125: pinyin jobs on the paid key, extraction on the free key and then the
 // paid one once the free key's daily quota is used up. Without a paid key, nothing changes.
 describe("key order (free and paid keys)", () => {
   const slots: PinyinJobInput["slots"] = [

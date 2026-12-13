@@ -143,7 +143,7 @@ export const sharedConfig = {
      * numbers), so these are conservative defaults that `GEMINI_RPM` / `GEMINI_RPD` in
      * worker.env override. A 429 is the backstop: the worker backs off, and a used-up daily
      * quota waits for the reset at midnight Pacific (no fallback for quota), unless the paid key
-     * is set: a free run also holds it, for pinyin jobs and extraction overflow (§10 #124).
+     * is set: a free run also holds it, for pinyin jobs and extraction overflow (§10 #125).
      */
     gemini: {
       model: "gemini-3.8-flash",
@@ -174,6 +174,13 @@ export const sharedConfig = {
       retryPauseSeconds: 5,
       downMinutes: 10,
     },
+    /**
+     * Opt-in (default off): extract on Ollama while Gemini rests after a 5xx or network failure.
+     * Off, the worker claims nothing and waits, like quota (DESIGN §5.5.2, §10 #124): the
+     * fallback's examples are all dropped and it gets no Gemini pinyin. A worker with no Gemini
+     * key still extracts on Ollama.
+     */
+    ollamaFallback: false,
     /** Heartbeat at startup and this often (Today calls the worker offline after 25 min). */
     heartbeatMinutes: 10,
     /** While the model isn't pulled (or Ollama is down), re-check this often; no claims meanwhile. */

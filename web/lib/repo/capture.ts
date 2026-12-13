@@ -516,8 +516,24 @@ export async function completeJob(
   if (isStaleAttempt(j, body.attempt)) return { ok: false, error: "stale_attempt" };
   const meta = { model: body.model ?? null, promptVersion: body.prompt_version ?? null };
 
-  // `released` is a pinyin outcome; an extract_turn job treats it as a failed attempt.
-  if (body.status === "failed" || body.status === "released") {
+  if (body.status === "released") {
+    // Gemini was unavailable, not wrong: queued again with the attempt handed back (§10 #116, #124).
+    await runBatch(db, [
+      db
+        .update(job)
+        .set({
+          status: "queued",
+          attempt: j.attempt - 1,
+          error: body.error ?? "released",
+          leaseExpiresAt: null,
+          ...(meta.model !== undefined ? { model: meta.model } : {}),
+          ...(meta.promptVersion !== undefined ? { promptVersion: meta.promptVersion } : {}),
+        })
+        .where(and(eq(job.id, j.id), eq(job.attempt, j.attempt), eq(job.status, "leased"))),
+    ]);
+    return { ok: true, jobStatus: "queued" };
+  }
+  if (body.status === "failed") {
     const next = statusAfterFailure(j.attempt);
     await runBatch(db, failWrites(db, j, next, body.error ?? "failed", now, meta));
     await maybeFinishImport(db, j.importId, now);
