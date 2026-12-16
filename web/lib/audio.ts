@@ -117,14 +117,52 @@ function silentSrc(): string {
 }
 
 let element: HTMLAudioElement | null = null;
+/** True while a play this module asked for may be starting or running; any other play is cut. */
+let wanted = false;
 const player = (): HTMLAudioElement | null => {
   if (typeof window === "undefined" || typeof Audio === "undefined") return null;
   if (!element) {
-    element = new Audio();
-    element.preload = "auto";
+    const el = new Audio();
+    el.preload = "auto";
+    // iOS resumes the element on its own when the phone is unlocked; only our own plays may sound.
+    el.addEventListener("play", () => {
+      if (!wanted) el.pause();
+    });
+    el.addEventListener("ended", () => {
+      wanted = false;
+    });
+    element = el;
   }
   return element;
 };
+
+let watchingBackground = false;
+/** Stop all sound when the page goes to the background (lock screen, app switch). */
+function watchBackground() {
+  if (watchingBackground || typeof document === "undefined") return;
+  watchingBackground = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") stopAudio();
+  });
+  window.addEventListener("pagehide", stopAudio);
+}
+
+/**
+ * Silence everything: cancel speech, stop the clip and empty the element, so there's nothing for
+ * the OS to resume when the page comes back (unlocking used to replay the previous card).
+ */
+export function stopAudio(): void {
+  playSeq++;
+  wanted = false;
+  stopSpeech();
+  if (element) {
+    element.pause();
+    if (element.src) {
+      element.removeAttribute("src");
+      element.load();
+    }
+  }
+}
 
 /** After a failure, go straight to Web Speech until this time (airplane mode: no wait per card). */
 let neuralDownUntil = 0;
@@ -137,6 +175,8 @@ export function resetAudioForTest(): void {
   neuralDownUntil = 0;
   playSeq = 0;
   chosen = undefined;
+  wanted = false;
+  watchingBackground = false;
 }
 
 function stopSpeech() {
@@ -163,6 +203,7 @@ async function playClip(url: string, slow: boolean): Promise<boolean> {
     el.playbackRate = rate;
     el.preservesPitch = true;
     stopSpeech();
+    wanted = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ok = await Promise.race([
       el.play().then(
@@ -174,7 +215,10 @@ async function playClip(url: string, slow: boolean): Promise<boolean> {
       }),
     ]);
     clearTimeout(timer);
-    if (!ok && seq === playSeq) el.pause();
+    if (!ok && seq === playSeq) {
+      wanted = false;
+      el.pause();
+    }
     return ok;
   } catch {
     return false;
@@ -193,6 +237,7 @@ export interface SayOptions {
  */
 export async function say(hanzi: string, opts: SayOptions = {}): Promise<void> {
   const slow = opts.slow ?? false;
+  watchBackground();
   if (opts.clip && Date.now() >= neuralDownUntil) {
     const seq = playSeq + 1;
     if (await playClip(opts.clip, slow)) return;
@@ -206,6 +251,7 @@ export async function say(hanzi: string, opts: SayOptions = {}): Promise<void> {
     });
   } else {
     playSeq++;
+    wanted = false;
     element?.pause();
   }
   await speak(hanzi, { slow });
@@ -219,6 +265,7 @@ export async function say(hanzi: string, opts: SayOptions = {}): Promise<void> {
  * AbortError is expected and ignored (T1).
  */
 export function unlockAudio(): void {
+  watchBackground();
   const s = synth();
   if (s) {
     const u = new SpeechSynthesisUtterance(" ");
@@ -229,6 +276,7 @@ export function unlockAudio(): void {
   if (el) {
     try {
       el.src = silentSrc();
+      wanted = true;
       void el.play().catch(() => {});
     } catch {
       // Nothing to unlock.
