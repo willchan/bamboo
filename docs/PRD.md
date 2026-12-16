@@ -196,7 +196,8 @@ words; characters still help. He already talks to his household's **OpenClaw** a
   what the card shows (长了 as zhǎng le, an override included). If that voice isn't reachable
   (offline, an error), the device's Mandarin voice speaks instead, with no change on screen. There
   is a replay button and a slow-replay button (the same clip at 0.7 speed; the device voice uses
-  about a third of normal speed, so it's clearly slower on an iPhone too). Earphones are recommended at night.
+  about a third of normal speed, so it's clearly slower on an iPhone too). Earphones are recommended at night. Locking the phone or
+  switching apps stops the sound, and coming back plays nothing until he taps a play button.
 
 ### 5.3 Capture: send conversations to OpenClaw in Discord
 

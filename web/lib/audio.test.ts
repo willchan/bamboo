@@ -129,6 +129,7 @@ describe("say in a browser", () => {
     defaultPlaybackRate = 1;
     preservesPitch = false;
     played: { src: string; rate: number }[] = [];
+    addEventListener() {}
     pause() {}
     play() {
       this.played.push({ src: this.src, rate: this.playbackRate });
@@ -247,5 +248,121 @@ describe("say in a browser", () => {
     unlockAudio();
     expect(audios[0]!.played.at(-1)!.src).toMatch(/^data:audio\/mpeg;base64,/u);
     playResult = "ok";
+  });
+});
+
+describe("leaving the app mid-round", () => {
+  // Regression: lock the phone, unlock it, and iOS resumed the shared <audio> element, which still
+  // held the previous card's clip. Nothing should play on return.
+  type Handler = () => void;
+  class Target {
+    handlers = new Map<string, Handler[]>();
+    addEventListener(type: string, h: Handler) {
+      this.handlers.set(type, [...(this.handlers.get(type) ?? []), h]);
+    }
+    removeEventListener() {}
+    fire(type: string) {
+      for (const h of this.handlers.get(type) ?? []) h();
+    }
+  }
+  class FakeAudio extends Target {
+    src = "";
+    preload = "";
+    currentTime = 0;
+    playbackRate = 1;
+    defaultPlaybackRate = 1;
+    preservesPitch = false;
+    paused = true;
+    pause() {
+      if (this.paused) return;
+      this.paused = true;
+      this.fire("pause");
+    }
+    play() {
+      this.paused = false;
+      this.fire("play");
+      return Promise.resolve();
+    }
+    removeAttribute(name: string) {
+      if (name === "src") this.src = "";
+    }
+    load() {}
+  }
+  const audios: FakeAudio[] = [];
+  const doc = Object.assign(new Target(), { visibilityState: "visible" });
+  const win = Object.assign(new Target(), {
+    speechSynthesis: {
+      speaking: false,
+      pending: false,
+      getVoices: () => [{ name: "Tingting", lang: "zh-CN" }],
+      addEventListener: () => {},
+      cancel: vi.fn(),
+      speak: () => {},
+    },
+  });
+
+  beforeAll(() => {
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class {
+        rate = 1;
+        lang = "";
+        volume = 1;
+        voice: unknown = null;
+        constructor(public text: string) {}
+      },
+    );
+    vi.stubGlobal(
+      "Audio",
+      class extends FakeAudio {
+        constructor() {
+          super();
+          audios.push(this);
+        }
+      },
+    );
+    vi.stubGlobal("location", { href: "https://bamboo.test/review/r1", pathname: "/review/r1" });
+    vi.stubGlobal("navigator", { onLine: true, sendBeacon: () => true });
+    resetAudioForTest();
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+    resetAudioForTest();
+  });
+
+  it("stops and clears audio when the page is hidden, and nothing resumes on return", async () => {
+    await say("长了", { clip: "/api/tts/p1/phrase?v=abc" });
+    const el = audios[0]!;
+    el.fire("ended");
+    el.paused = true;
+
+    doc.visibilityState = "hidden";
+    doc.fire("visibilitychange");
+    expect(el.src).toBe("");
+    expect(win.speechSynthesis.cancel).not.toHaveBeenCalled(); // nothing was speaking
+
+    // The OS resumes the element on unlock: it's paused straight away.
+    doc.visibilityState = "visible";
+    doc.fire("visibilitychange");
+    el.src = "https://bamboo.test/api/tts/p1/phrase?v=abc";
+    el.paused = false;
+    el.fire("play");
+    expect(el.paused).toBe(true);
+
+    // The next card still plays.
+    await say("你好", { clip: "/api/tts/p2/phrase?v=def" });
+    expect(el.paused).toBe(false);
+    expect(el.src).toBe("https://bamboo.test/api/tts/p2/phrase?v=def");
+  });
+
+  it("cancels speech that is still queued when the page is hidden", () => {
+    win.speechSynthesis.pending = true;
+    doc.visibilityState = "hidden";
+    doc.fire("visibilitychange");
+    expect(win.speechSynthesis.cancel).toHaveBeenCalled();
+    win.speechSynthesis.pending = false;
+    doc.visibilityState = "visible";
   });
 });
