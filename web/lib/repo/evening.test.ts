@@ -103,3 +103,34 @@ it("a new card rated Good is done for the evening (one showing, §10 #102)", asy
   expect(c!.due - T0).toBeGreaterThan(7 * DAY);
   expect(await roundAll(T0 + 2 * MIN, 3)).toBeNull();
 });
+
+it("a card forgotten at a round's end doesn't lead the next round (§10 #127)", async () => {
+  // Rounds back to back: twelve new phrases, the first round's last card forgotten (Again: the
+  // 1-minute step, due ~1 minute after the round ends), the next round started at once.
+  for (let i = 0; i < 12; i++) await queued(`词${i}`, `word ${i}`, 20 - i);
+  const id = await startRound(db, clock(T0));
+  const cards = (await getRound(db, id!, clock(T0)))!.cards;
+  expect(cards).toHaveLength(10);
+  for (const [k, c] of cards.entries()) {
+    await gradeCard(
+      db,
+      {
+        roundId: id!,
+        cardId: c.cardId,
+        grade: k === cards.length - 1 ? 1 : 3,
+        source: "session",
+        durationMs: 5000,
+      },
+      clock(T0 + (k + 1) * 10_000),
+    );
+  }
+  await finishRound(db, id!, clock(T0 + 110_000));
+  const forgotten = cards.at(-1)!.english;
+
+  // Before §10 #127 it was the next round's first card, seconds later. Now its step (~45 s left,
+  // 3 cards' worth) doesn't fit behind the two new cards left, so it waits.
+  const next = await roundAll(T0 + 115_000, 3);
+  expect(next).toEqual(["word 10", "word 11"]);
+  // With nothing else left tonight, it's shown on its own.
+  expect(await roundAll(T0 + 3 * MIN, 3)).toEqual([forgotten]);
+});

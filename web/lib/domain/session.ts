@@ -104,24 +104,63 @@ function candidates(now: number, state: RoundState, opts: RoundOptions): Candida
 const byDue = (a: SchedCard, b: SchedCard) => a.due - b.due;
 
 /**
- * Build a round of up to `roundSize` cards: learning cards whose step is due (in a per-round
- * order), then review cards due today (most overdue first), with new cards interleaved roughly one
- * per `newEvery` cards. Due cards take priority over new ones; new cards are capped by `newPerDay`
- * minus today's. With `learnMore` and the cap used up, up to `extraNewBatch` new cards come in
- * instead, and due cards make room for them. With `keepGoing` and the cap not used up, new cards
- * come first and fill the round, due cards after them in what's left.
+ * Build a round of up to `roundSize` cards: review cards due today (most overdue first), with new
+ * cards interleaved roughly one per `newEvery` cards, then learning cards (re-tries) at the end.
+ * Due cards take priority over new ones; new cards are capped by `newPerDay` minus today's. With
+ * `learnMore` and the cap used up, up to `extraNewBatch` new cards come in instead, and due cards
+ * make room for them. With `keepGoing` and the cap not used up, new cards come first and fill the
+ * round, due cards after them in what's left.
+ *
+ * A re-try only goes where its step has had time to pass (`secondsPerCard` per card before it);
+ * one that doesn't fit waits for a later round, so back-to-back rounds don't repeat a card just
+ * forgotten (§10 #127). With nothing else left tonight, the learn-ahead re-tries are the round.
  */
 export function buildRound(now: number, state: RoundState, opts: RoundOptions): RoundSlot[] {
   const s = opts.session ?? config.session;
   const c = candidates(now, state, opts);
+  const seed = opts.seed ?? now;
+  const cardsToWait = (x: SchedCard) =>
+    x.due <= now ? 0 : Math.ceil((x.due - now) / (s.secondsPerCard * 1000));
 
-  // Learning cards: the earliest-due ones if there are too many, then in a per-round order
-  // (§10 #57). By due alone, the card graded first in one round always led the next one.
-  const learning = seededShuffle(c.learning.slice(0, s.roundSize), opts.seed ?? now);
-  const allDue: RoundSlot[] = [
-    ...learning.map((x) => slot(x, "learning")),
-    ...c.review.map((x) => slot(x, "review")),
-  ];
+  // Start from the earliest-due learning cards that fit; drop the first one placed too early,
+  // which gives its slot back to a review or new card, until every re-try is placed late enough.
+  let learning = c.learning.slice(0, s.roundSize);
+  for (;;) {
+    const round = composeRound(now, c, learning, s, opts, seed);
+    const tooEarly = round.findIndex(
+      (x, i) => x.kind === "learning" && cardsToWait(learningById(learning, x.cardId)) > i,
+    );
+    if (tooEarly < 0) {
+      if (round.length > 0 || c.learning.length === 0) return round;
+      break;
+    }
+    learning = learning.filter((x) => x.id !== round[tooEarly]!.cardId);
+  }
+  // Nothing else is left tonight: the learn-ahead re-tries, in a per-round order (§10 #57).
+  return seededShuffle(c.learning.slice(0, s.roundSize), seed).map((x) => slot(x, "learning"));
+}
+
+const learningById = (learning: readonly SchedCard[], id: string) =>
+  learning.find((x) => x.id === id)!;
+
+/** One round from the given learning cards: the rest as before, the learning cards at the end. */
+function composeRound(
+  now: number,
+  c: Candidates,
+  learningIn: readonly SchedCard[],
+  s: SessionConfig,
+  opts: RoundOptions,
+  seed: number,
+): RoundSlot[] {
+  // Learning cards already due keep a per-round order (§10 #57: by due alone, the card graded
+  // first always came first); those still on their step follow, earliest due first.
+  const dueNow = seededShuffle(
+    learningIn.filter((x) => x.due <= now),
+    seed,
+  );
+  const pending = learningIn.filter((x) => x.due > now);
+  const learning = [...dueNow, ...pending];
+  const allDue = [...learning, ...c.review];
   const extra = opts.learnMore ? c.extraNew : 0;
   const newFirst = opts.keepGoing === true && c.newAllowance > 0;
   const nNew =
@@ -130,10 +169,14 @@ export function buildRound(now: number, state: RoundState, opts: RoundOptions): 
       : newFirst
         ? Math.min(c.newAllowance, c.fresh.length, s.roundSize)
         : Math.min(c.newAllowance, c.fresh.length, Math.max(0, s.roundSize - allDue.length));
-  const due = allDue.slice(0, s.roundSize - nNew);
+  const kept = new Set(allDue.slice(0, s.roundSize - nNew).map((x) => x.id));
+  const reviews = c.review.filter((x) => kept.has(x.id)).map((x) => slot(x, "review"));
+  const retries = learning.filter((x) => kept.has(x.id)).map((x) => slot(x, "learning"));
   const fresh = c.fresh.slice(0, nNew).map((x) => slot(x, "new"));
-
-  return newFirst ? [...fresh, ...due] : interleave(due, fresh, s.newEvery);
+  return [
+    ...(newFirst ? [...fresh, ...reviews] : interleave(reviews, fresh, s.newEvery)),
+    ...retries,
+  ];
 }
 
 /** A deterministic shuffle (Fisher–Yates driven by mulberry32, seeded by `seed`). */
