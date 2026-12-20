@@ -347,12 +347,8 @@ seeded by card id + reps, so it is deterministic per card.
 A **round** is up to `config.session.roundSize` (10) cards. `buildRound(now, state)` returns its
 cards, in this order:
 
-1. learning/relearning cards whose step is due, counting steps due within
-   `config.session.learnAheadMinutes` (20, Anki's "learn ahead"), in a **per-round order** (a
-   shuffle seeded by the round's start time; if more are due than fit, the earliest-due ones are
-   kept). By due alone, the card graded first in one round always led the next (§10 #57);
-2. review cards due today, most overdue first;
-3. **new cards**, interleaved one per `config.session.newEvery` (3) cards (d d N d d N …; extras
+1. review cards due today, most overdue first;
+2. **new cards**, interleaved one per `config.session.newEvery` (3) cards (d d N d d N …; extras
    go at the end). New cards are limited by `config.session.newPerDay` (30 since H2, Will's
    choice from an FSRS estimate, §10 #79; 5 until then, 3 before §10 #64) minus those already
    introduced today. Due cards take priority: new cards only fill the slots the due cards leave
@@ -365,7 +361,17 @@ cards, in this order:
    round the count is past the cap and only another opt-in adds more (§10 #61).
    They come first from `active` phrases whose second card is still New, then from the queue
    (§4.6, freshest first since H2): the top phrase's first card (Listen before Say), one phrase
-   at a time.
+   at a time;
+3. **re-tries** (learning/relearning cards) at the **end** of the round: those already due in a
+   **per-round order** (a shuffle seeded by the round's start time, §10 #57), then those still
+   on their step, earliest due first. Among due cards they still take priority over review
+   cards for the round's slots (the earliest-due ones if more are due than fit). A re-try is
+   placed only where its step has had time to pass, judged as `config.session.secondsPerCard`
+   (15 s) per card before it; one that doesn't fit is left for a later round and its slot goes
+   to a review or new card (§10 #127). So a 10-minute relearning step (about 40 cards) sits out
+   the next round or two when rounds run back to back. When a round would otherwise be empty
+   (nothing else tonight), the re-tries due within `config.session.learnAheadMinutes` (20,
+   Anki's "learn ahead") are the round, in the per-round order.
 
 A round never holds two cards of one phrase. The round's card ids are stored on `round`, so a
 reload resumes it without the cards already graded.
@@ -379,8 +385,8 @@ same rule applies to any grade whose next step is that short.
 
 **Same evening** (since §10 #102): a new card rated Good graduates at once (FSRS-7 schedules it
 about two weeks out), so it's seen once that evening. Again (1 m) or Hard (~2 m) keeps it on the
-learning step: it comes back later in the round if the step fits, or in the next round (the step
-is inside learn-ahead); Good then graduates it. "Another round" disappears once nothing is due.
+learning step: it comes back later in the round if the step fits, or at the end of a later round
+once the step has had time to pass (§10 #127); Good then graduates it. "Another round" disappears once nothing is due.
 
 **Undo** (§10 #114, `undoGrade`): the round's latest grade can be taken back, one step, to grade
 that card again. The engine restores what the grade changed from `review_log.undo` (the card's
@@ -2418,6 +2424,7 @@ bamboo/
 | 124 | **The everyday worker is Gemini only** (`sharedConfig.worker.ollamaFallback`, default false; `Worker`'s `geminiOnly` defaults to "a Gemini key is set and the flag is off"). A 5xx or network failure rests Gemini 10 min and the worker claims nothing meanwhile; the failed attempt is `released` (extract jobs now use #116's status: the engine requeues with `attempt - 1`). A worker with no Gemini key still extracts on Ollama; the heartbeat's `ollama_ok` is informational (nothing in the engine, Stats or `agent-check` requires it) | Gemini returned 503 on and off from Nov 30 to Dec 12, and about 15 of 24 new extraction jobs in that time ran on qwen. A fallback job loses Gemini's examples (the fallback's must be copied verbatim, #103; qwen writes its own, so all are dropped) and its pinyin: 7 of the 9 terms with no examples came from fallback jobs. A late Gemini answer beats an early worse one, and the queue never expires (no budget). Releasing keeps a long outage from failing jobs after `maxAttempts` | Removing the Ollama code (still the worker's route with no key, and `test:ollama`). Counting a 503 as an attempt (3 outages would fail a job for good) |
 | 125 | The everyday worker holds the paid key beside the free one, with a key order per job type: `pinyin` jobs paid → free, extraction free → paid (the same job retried on the paid key when the free key's daily quota runs out). A 5xx leaves the day's count (§5.5.2, §5.5.3, §5.5.7) | The free key (20/day, shared with the tutor) ran out on three days in a row in December 2026, once 17 min after the reset, and new imports then waited up to a day. Since v8/v9 the extraction carries Gemini's readings, so a pinyin job is mostly one referee call. But there is one job per new phrase with a dispute or an unaligned example, about 3–6 requests per turn against one for the extraction, and jobs left from the day before drain at the reset. Moving them leaves about 1.1 free requests per turn (about 10–15 turns a day before extraction moves to the paid key). The paid key sees about 30–60 small requests on a 10-turn day, under 3% of its 2,000/day, at cents a day. Our limiter counted 5xx retries toward the day, so outages could stop the worker before Google did | Batching phrases into one reading/referee request: it needs a new prompt, multi-claim and partial-failure handling, and still leaves about 3 free requests per turn. Batching turns: breaks the one-turn-per-request rule (attribution, §5.5.8). Folding the referee into extraction: its options come from the engine's dictionary for hanzi that exist only after extraction. Everything on the paid key: possible, but the free quota covers ordinary days, and the order keeps the free key first like the tutor's |
 | 126 | Leaving the page stops all sound: `visibilitychange` to hidden (and `pagehide`) cancels speech and empties the shared `<audio>` element, and the element pauses any `play` it didn't start (`stopAudio`, `web/lib/audio.ts`). Coming back plays nothing, not even the current Listen card | Unlocking the phone mid-round replayed the previous card's clip: iOS resumed the shared element, which still held it. A sound on return isn't needed: the card's own play buttons are one tap away | Replaying the current card on return: unasked-for sound right after unlocking, possibly in a quiet room |
+| 127 | Re-tries go at the end of a round, and only where their step has had time to pass (15 s per card before them); one that doesn't fit waits for a later round, unless nothing else is left tonight | During a backlog, with rounds back to back (Keep going), a card forgotten as one round's last card (Again: the 10-minute relearning step) was already "due" by learn-ahead and led the next round, sometimes as the very next card. Will: save repeats for later rounds. The rule reuses `secondsPerCard`, the same estimate that decides an in-round re-insert, so no new tunable; learn-ahead now only fills an otherwise empty round. It changes no FSRS scheduling, only which round shows a re-try and where |
 
 ## Appendix A — Synthetic fixtures
 

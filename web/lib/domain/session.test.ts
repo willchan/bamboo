@@ -69,7 +69,7 @@ describe("buildRound", () => {
     expect(buildRound(NOW, state(), { dayEnd: DAY_END })).toEqual([]);
   });
 
-  it("orders learning cards first, then review cards most overdue first", () => {
+  it("orders review cards most overdue first, then learning cards", () => {
     const r1 = review(-1 * DAY);
     const r2 = review(-5 * DAY);
     const r3 = review(+2 * HOUR); // due later today
@@ -78,9 +78,58 @@ describe("buildRound", () => {
     const round = buildRound(NOW, state({ activeCards: [r1, r2, r3, l1, l2] }), {
       dayEnd: DAY_END,
     });
-    expect(ids(round).slice(0, 2).sort()).toEqual([l1.id, l2.id].sort());
-    expect(ids(round).slice(2)).toEqual([r2.id, r1.id, r3.id]);
-    expect(kinds(round)).toBe("llrrr");
+    expect(ids(round).slice(3).sort()).toEqual([l1.id, l2.id].sort());
+    expect(ids(round).slice(0, 3)).toEqual([r2.id, r1.id, r3.id]);
+    expect(kinds(round)).toBe("rrrll");
+  });
+
+  describe("re-tries across back-to-back rounds", () => {
+    // Will's backlog evening: rounds back to back. A card he forgot as the last card of one round
+    // (Again: a 10-minute relearning step) led the very next round, seconds later.
+    const others = () => [review(-DAY), review(-2 * DAY), review(-3 * DAY)];
+    const backlog = () => queued(...Array.from({ length: 8 }, () => fresh()));
+
+    it("leaves a re-try out while its step is far off and there's other material", () => {
+      const forgot = card({ state: State.Relearning, due: NOW + 10 * MIN - 5_000 });
+      const round = buildRound(
+        NOW,
+        state({ activeCards: [forgot, ...others()], queue: backlog() }),
+        {
+          dayEnd: DAY_END,
+        },
+      );
+      expect(round.length).toBeGreaterThan(0);
+      expect(ids(round)).not.toContain(forgot.id);
+    });
+
+    it("never shows a re-try before its step has had time to pass", () => {
+      // A new card forgotten near a round's end: 1-minute step, ~45 s left = 3 cards' worth.
+      const forgot = card({ state: State.Learning, due: NOW + 45_000 });
+      const round = buildRound(
+        NOW,
+        state({ activeCards: [forgot, ...others()], queue: backlog() }),
+        {
+          dayEnd: DAY_END,
+        },
+      );
+      const at = ids(round).indexOf(forgot.id);
+      expect(at).toBeGreaterThanOrEqual(3);
+      expect(at).toBe(round.length - 1);
+    });
+
+    it("puts re-tries at the end of a round, after the other cards", () => {
+      const l = card({ state: State.Learning, due: NOW - MIN });
+      const round = buildRound(NOW, state({ activeCards: [l, ...others()] }), { dayEnd: DAY_END });
+      expect(kinds(round)).toBe("rrrl");
+    });
+
+    it("still shows them, earliest due first, when nothing else is left tonight", () => {
+      const a = card({ state: State.Relearning, due: NOW + 10 * MIN });
+      const b = card({ state: State.Relearning, due: NOW + 12 * MIN });
+      const later = card({ state: State.Relearning, due: NOW + HOUR });
+      const round = buildRound(NOW, state({ activeCards: [later, b, a] }), { dayEnd: DAY_END });
+      expect(ids(round).sort()).toEqual([a.id, b.id].sort());
+    });
   });
 
   it("varies the order of learning cards from round to round (§10 #57)", () => {
@@ -100,12 +149,12 @@ describe("buildRound", () => {
     for (const count of leaders.values()) expect(count).toBeGreaterThan(50);
   });
 
-  it("orders learning cards the same way for the same seed, and keeps due before new", () => {
+  it("orders learning cards the same way for the same seed, after the new ones", () => {
     const learning = Array.from({ length: 4 }, () => card({ state: State.Learning, due: NOW }));
     const st = state({ activeCards: learning, queue: queued(fresh()) });
     const a = buildRound(NOW, st, { dayEnd: DAY_END, seed: 7 });
     expect(buildRound(NOW + MIN, st, { dayEnd: DAY_END, seed: 7 })).toEqual(a);
-    expect(kinds(a)).toBe("llnll");
+    expect(kinds(a)).toBe("nllll");
   });
 
   it("keeps the earliest-due learning cards when there are more than fit", () => {
@@ -437,7 +486,7 @@ describe("Keep going (a backlog of new cards)", () => {
         keepGoing: true,
       },
     );
-    expect(kinds(near)).toBe("nnnlrr");
+    expect(kinds(near)).toBe("nnnrrl");
   });
 
   it("is an ordinary round once the target is used up", () => {

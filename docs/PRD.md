@@ -179,8 +179,10 @@ words; characters still help. He already talks to his household's **OpenClaw** a
   new version (on opening, or when a save fails because of it) and sends those answers then,
   instead of offering a Retry that can't work.
 - A new card he gets right is done for the evening and comes back in about two weeks. One he
-  misses (Again) or finds hard comes back a minute or two later, in the same round or the next.
-  Cards on a learning step come in a different order each round.
+  misses (Again) or finds hard comes back a minute or two later, in the same round or a later one.
+  A missed card never comes back before its wait has passed: when rounds run back to back, it sits
+  out a round or two rather than leading the next one, and it comes at the end of a round, after
+  the other cards. If nothing else is left that evening, it's shown anyway.
 - The **first time** a new card appears, two more buttons:
   - **Not useful**: the phrase is dropped, and the drop teaches the ranking.
   - **Already know**: graded Easy, so it comes back much later.
